@@ -60,23 +60,25 @@ class BalancedBatchSampler(Sampler):
         if group_onehot is not None:
             group_onehot = group_onehot.cpu().numpy()
             group_indices = [
-                np.argwhere(group_onehot[:, gr] == 1).squeeze()
+                np.flatnonzero(group_onehot[:, gr] == 1)
                 for gr in range(group_onehot.shape[-1])
             ]
 
         self._n_groups = len(group_indices)
         # Check if batch_size is divisible by the number of groups
-        assert batch_size % self._n_groups == 0, (
-            f"Batch size ({batch_size}) must be divisible by the number of groups ({self._n_groups})."
-        )
+        if not batch_size % self._n_groups == 0:
+            raise ValueError(
+                f"Batch size ({batch_size}) must be divisible by the number of groups ({self._n_groups})."
+            )
         self.batch_size = batch_size
         self._n_samples_per_group = batch_size // self._n_groups
-        assert all(
+        if not all(
             [self._n_samples_per_group <= len(group) for group in group_indices]
-        ), (
-            f"Size of every group must be greater or equal to batch_size / number_of_groups to avoid repeating samples within a batch"
-            + f"Got {self._n_samples_per_group} samples per group, {[len(group) for group in group_indices]} group lengths."
-        )
+        ):
+            raise ValueError(
+                f"Size of every group must be greater or equal to batch_size / number_of_groups to avoid repeating samples within a batch. "
+                + f"Got {self._n_samples_per_group} samples per group, {[len(group) for group in group_indices]} group lengths."
+            )
 
         if drop_last is False:
             raise NotImplementedError("drop_last=False not supported yet!")
