@@ -136,6 +136,9 @@ def evaluate_optimality(model, algorithm, task, bundle, device):
         rec["compl"] = float((lam * g).abs().sum().detach().cpu())
         for j in range(lam.numel()):
             rec[f"lambda_{j}"] = float(lam[j].cpu())
+        if hasattr(dual, "penalties"):  # PBM
+            for j, p in enumerate(dual.penalties.detach().reshape(-1).tolist()):
+                rec[f"penalty_{j}"] = p
     else:
         rec["grad_norm"] = _flat_grad_norm(f, params)
     return rec

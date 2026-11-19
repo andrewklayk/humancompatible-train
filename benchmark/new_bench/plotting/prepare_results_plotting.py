@@ -182,7 +182,8 @@ def aggregate_method(spec, method, split="val", tail=10, last_epoch=True):
     return table
 
 
-def best_config_in(spec, method, where, split="opt", tail=5, last_epoch=True, pool_subtypes=False, tol_mult=1.1):
+def best_config_in(spec, method, where, split="opt", tail=5, last_epoch=True, pool_subtypes=False, tol_mult=1.1,
+                   negate=False):
     """Feasible argmin-loss config among ``method``'s configs matching ``where``
     (see ``list_configs``), else least-infeasible (min violation); (method, None)
     if no config matches or there's no aggregated data. Mirrors select_best.py's
@@ -197,6 +198,8 @@ def best_config_in(spec, method, where, split="opt", tail=5, last_epoch=True, po
     source cell, so they're never merged/looked-up across cells by bare index
     (the same collision select_best.py's pooling guards against). Always returns
     (source_method, config_index_or_None); source_method == method when unpooled.
+
+    negate: search the configs NOT matching ``where`` (complement within each source cell).
     """
     only = None if pool_subtypes is True else (pool_subtypes or None)
     sources = _pooled_members(method, only=only) if pool_subtypes else [method]
@@ -204,6 +207,8 @@ def best_config_in(spec, method, where, split="opt", tail=5, last_epoch=True, po
     frames = []
     for src in sources:
         configs = list_configs(spec, src, where=where)
+        if negate:
+            configs = sorted(set(list_configs(spec, src)) - set(configs))
         if not configs:
             continue
         table = aggregate_method(spec, src, split=split, tail=tail, last_epoch=last_epoch)
@@ -329,6 +334,8 @@ def dual_trajectory(spec, method, config_index, split="opt"):
         return None
 
     def stack(suffix):
+        if f"{lam[0]}_{suffix}" not in curve.columns:  # aggregate.py stores no lambda std
+            return None
         return np.vstack([curve[f"{c}_{suffix}"].to_numpy() for c in lam])
 
     return stack("mean"), stack("std"), curve["epoch"].to_numpy()
