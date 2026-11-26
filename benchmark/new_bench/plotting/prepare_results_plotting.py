@@ -329,6 +329,8 @@ def dual_trajectory(spec, method, config_index, split="opt"):
         return None
 
     def stack(suffix):
+        if f"{lam[0]}_{suffix}" not in curve.columns:  # aggregate.py stores no lambda std
+            return None
         return np.vstack([curve[f"{c}_{suffix}"].to_numpy() for c in lam])
 
     return stack("mean"), stack("std"), curve["epoch"].to_numpy()
