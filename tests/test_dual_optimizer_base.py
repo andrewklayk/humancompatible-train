@@ -273,6 +273,13 @@ class TestInequalityPenalty(unittest.TestCase):
 class TestDistributedAvailableEverywhere(unittest.TestCase):
     """Every dual optimizer accepts a process group, not just ALM."""
 
+    def setUp(self):
+        # The sentinel process group cannot answer get_world_size.
+        from unittest.mock import patch
+        p = patch("torch.distributed.get_world_size", return_value=1)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_process_group_accepted_and_used(self):
         from unittest.mock import patch
 
@@ -449,6 +456,46 @@ class TestMoreauEnvelope(unittest.TestCase):
         q.sum().backward()
         opt.step()
         self.assertTrue(torch.allclose(q.detach(), torch.full((2,), 0.9)))
+
+
+
+class TestReviewFixes(unittest.TestCase):
+    def test_nupi_p_term_has_no_offset(self):
+        opt = nuPI(m=1, nu=0.5, ki=0.0, kp=1.0)
+        for _ in range(30):
+            opt.update(torch.ones(1))
+        self.assertTrue(torch.allclose(opt.duals, torch.ones(1), atol=1e-6))
+
+    def test_state_dict_is_a_snapshot(self):
+        a = ALM(m=2, lr=1.0)
+        best = a.state_dict()
+        a.update(torch.ones(2))
+        a.load_state_dict(best)
+        a.update(torch.ones(2))
+        a.load_state_dict(best)  # loading twice must still restore zeros
+        self.assertTrue(torch.equal(a.duals, torch.zeros(2)))
+
+    def test_duplicate_group_name_raises(self):
+        with self.assertRaises(ValueError):
+            ALM(m=1, name="group1").add_constraint_group(m=1)
+
+    def test_moreau_load_state_dict_reaches_inner_optimizer(self):
+        p = torch.nn.Parameter(torch.zeros(1))
+        env = MoreauEnvelope(torch.optim.SGD([p], lr=0.1))
+        sd = env.state_dict()
+        sd["param_groups"][0]["lr"] = 0.5
+        env.load_state_dict(sd)
+        self.assertEqual(env.optimizer.param_groups[0]["lr"], 0.5)
+        self.assertNotIn("param_groups", env.__dict__)
+
+    def test_pbm_groups_update_on_the_same_step(self):
+        pbm = PBM(m=1, primal_update_process_length=3)
+        pbm.add_constraint_group(m=1)
+        for _ in range(2):
+            pbm.update(torch.ones(2))
+        self.assertTrue(torch.equal(pbm.duals, torch.full((2,), 1e-9)))
+        pbm.update(torch.ones(2))
+        self.assertTrue((pbm.duals > 1e-9).all())
 
 
 if __name__ == "__main__":

@@ -10,7 +10,6 @@ from .base import DualOptimizer
 
 
 class nuPI(DualOptimizer):
-    
     def __init__(
         self,
         m: int = None,
@@ -49,9 +48,7 @@ class nuPI(DualOptimizer):
         is_ineq: bool = None,
         device=None,
     ):
-        duals, settings = cls._base_group(
-            m, init_duals, dual_range, is_ineq, device
-        )
+        duals, settings = cls._base_group(m, init_duals, dual_range, is_ineq, device)
         settings.update(
             {
                 "nu": nu,
@@ -76,7 +73,7 @@ class nuPI(DualOptimizer):
         init_duals: Tensor = None,
         dual_range: tuple[float, float] = None,
         is_ineq: bool = None,
-        device = None,
+        device=None,
         *,
         name: str = None,
     ) -> None:
@@ -132,15 +129,17 @@ class nuPI(DualOptimizer):
         if not group.get("_momentum_initialized", False):
             # t=0: lambda_1 = lambda_0 + ki*c_0 + kp*xi_0  (paper Lemma 2, eq. 15a)
             duals.add_(c, alpha=ki).add_(buffer, alpha=kp)
-            group["_momentum_initialized"] = True
         else:
             # t>=1: general recursion (paper Lemma 2, eq. 15c)
             _update_duals(duals, buffer, c, group["nu"], ki, kp)
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
         # The controller's recursion consumes xi_t and only then advances it, so
-        # the buffer update must follow the dual step (and its clamp).
-        _update_c_buffers(c, group["nu"], group["momentum_buffer"])
+        # the buffer update must follow the dual step (and its clamp). xi_0 is the
+        # given initial buffer (eq. 15a), so c_0 does not advance it.
+        if group.get("_momentum_initialized", False):
+            _update_c_buffers(c, group["nu"], group["momentum_buffer"])
+        group["_momentum_initialized"] = True
 
     def _add_constraint_contributions(
         self, lagrangian: Tensor, group: dict[str, Any], snapshot: Any, c: Tensor
@@ -161,19 +160,13 @@ def _update_c_buffers(
 
 
 def _update_duals(
-    duals: Tensor,
-    buffer: Tensor,
-    constraints: Tensor,
-    nu: float,
-    ki: float,
-    kp: float
+    duals: Tensor, buffer: Tensor, constraints: Tensor, nu: float, ki: float, kp: float
 ) -> None:
     """Update duals with the PI controller recursion."""
-    duals.add_( constraints, alpha=ki + kp * (1-nu) ).add_( buffer, alpha = -kp * (1-nu) )
+    duals.add_(constraints, alpha=ki + kp * (1 - nu)).add_(buffer, alpha=-kp * (1 - nu))
 
 
-nuPI.__doc__ = (
-    r"""
+nuPI.__doc__ = r"""
     A Dual Optimizer that updates the dual variables with a proportional-integral
     (PI) controller on the constraint violation, which damps the oscillation and
     overshoot of plain dual gradient ascent. Creates and updates dual variables.
@@ -221,4 +214,3 @@ nuPI.__doc__ = (
         group, or as a mapping from group name to tensor. See
         :meth:`~humancompatible.train.dual_optim.base.DualOptimizer._gather_constraints`.
     """
-)

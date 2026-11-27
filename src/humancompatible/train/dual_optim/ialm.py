@@ -20,7 +20,7 @@ class iALM(DualOptimizer):
         init_duals: float | Tensor = None,
         penalty: float = 1.0,
         *,
-        dual_range: Tuple[float, float] = (-100., 100.),
+        dual_range: Tuple[float, float] = (-100.0, 100.0),
         momentum: float = 0.0,
         dampening: Optional[float] = None,
         is_ineq: bool = False,
@@ -31,8 +31,16 @@ class iALM(DualOptimizer):
 
         self.penalty = penalty
         params, settings = self._make_group(
-            m, beta, sigma, gamma, momentum, dampening, init_duals, dual_range,
-            is_ineq, device,
+            m,
+            beta,
+            sigma,
+            gamma,
+            momentum,
+            dampening,
+            init_duals,
+            dual_range,
+            is_ineq,
+            device,
         )
         if name is not None:
             settings["name"] = name
@@ -40,7 +48,12 @@ class iALM(DualOptimizer):
             [{"params": params, **settings}],
             # beta/sigma/gamma are tensors in the group, which _scalar_defaults
             # drops, so later groups inherit them from these floats instead.
-            {**self._scalar_defaults(settings), "beta": beta, "sigma": sigma, "gamma": gamma},
+            {
+                **self._scalar_defaults(settings),
+                "beta": beta,
+                "sigma": sigma,
+                "gamma": gamma,
+            },
             process_group=process_group,
         )
 
@@ -65,9 +78,7 @@ class iALM(DualOptimizer):
         if dampening is None:
             dampening = momentum if (momentum is not None and momentum > 0) else 0.0
 
-        duals, settings = cls._base_group(
-            m, init_duals, dual_range, is_ineq, device
-        )
+        duals, settings = cls._base_group(m, init_duals, dual_range, is_ineq, device)
         settings.update(
             {
                 # beta is advanced in place by the sigma schedule, so it is a
@@ -95,7 +106,7 @@ class iALM(DualOptimizer):
         init_duals: Tensor = None,
         dual_range: tuple[float, float] = None,
         is_ineq: bool = None,
-        device = None,
+        device=None,
         *,
         name: str = None,
     ) -> None:
@@ -144,8 +155,16 @@ class iALM(DualOptimizer):
             device = self._device
 
         params, settings = self._make_group(
-            m, beta, sigma, gamma, momentum, dampening, init_duals, dual_range,
-            is_ineq, device,
+            m,
+            beta,
+            sigma,
+            gamma,
+            momentum,
+            dampening,
+            init_duals,
+            dual_range,
+            is_ineq,
+            device,
         )
         if name is not None:
             settings["name"] = name
@@ -213,9 +232,8 @@ def _update_duals(
 
 
 iALM.__doc__ = (
-
-        # \textbf{input}: \gamma \text{ (lr) }, \pmb{\lambda}_t \text{ (dual variables, created by method) }, \\
-        # \mathbf{c}(\theta) \text{ (constraints) }, f(\theta) \text{ (objective) }, \rho \text{ (penalty coefficient) } \\
+    # \textbf{input}: \gamma \text{ (lr) }, \pmb{\lambda}_t \text{ (dual variables, created by method) }, \\
+    # \mathbf{c}(\theta) \text{ (constraints) }, f(\theta) \text{ (objective) }, \rho \text{ (penalty coefficient) } \\
     r"""
     A Dual Optimizer that works on the dual maximization tasks according to the Augmented Lagrangian rule, with adaptive stepsize based on https://doi.org/10.1007/s10589-023-00521-z, Algorithm 1. Creates and updates dual variables.
 

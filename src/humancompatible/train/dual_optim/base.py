@@ -59,6 +59,7 @@ inside ``_dual_update`` itself. Getting this wrong silently changes an algorithm
 """
 
 import abc
+import copy
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional, Tuple
 
@@ -197,6 +198,11 @@ class DualOptimizer(Optimizer, abc.ABC):
     def add_param_group(self, param_group: dict[str, Any]) -> None:
         """Register a group, giving it a default name if it has none."""
         param_group.setdefault("name", f"group{len(self.param_groups)}")
+        if param_group["name"] in self.names:
+            raise ValueError(
+                f"Constraint group name {param_group['name']!r} is already taken; "
+                f"pass a unique `name`."
+            )
         super().add_param_group(param_group)
 
     # ------------------------------------------------------------------ #
@@ -264,7 +270,9 @@ class DualOptimizer(Optimizer, abc.ABC):
             _check(parts, names)
             return parts[0] if len(parts) == 1 else torch.cat(parts)
 
-        if isinstance(constraints, Sequence) and not isinstance(constraints, (str, bytes)):
+        if isinstance(constraints, Sequence) and not isinstance(
+            constraints, (str, bytes)
+        ):
             if len(constraints) != len(sizes):
                 raise ValueError(
                     f"expected one constraint tensor per group ({len(sizes)}), "
@@ -316,9 +324,10 @@ class DualOptimizer(Optimizer, abc.ABC):
                 constraints_for_update = constraints.detach().clone()
                 dist.all_reduce(
                     constraints_for_update,
-                    op=dist.ReduceOp.AVG,
+                    op=dist.ReduceOp.SUM,
                     group=self.process_group,
                 )
+                constraints_for_update.div_(dist.get_world_size(self.process_group))
         else:
             constraints_for_update = constraints
 
@@ -456,10 +465,13 @@ class DualOptimizer(Optimizer, abc.ABC):
         # be used to index into a single group's param list.
         for id_pg, pg in enumerate(state_dict["param_groups"]):
             pg["params"] = list(self.param_groups[id_pg]["params"])
-        return state_dict
+        # Copy so the checkpoint does not follow the live tensors as training continues.
+        return copy.deepcopy(state_dict)
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         """"""
+        # Copy so training does not mutate the caller's checkpoint (reloadable twice).
+        state_dict = copy.deepcopy(state_dict)
         self._load_extra_state(state_dict["state"])
         self.param_groups = list(state_dict["param_groups"])
 

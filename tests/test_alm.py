@@ -386,6 +386,9 @@ class TestALMDDP(unittest.TestCase):
         self.loss = torch.tensor(5.0)
         self.constraints = torch.tensor([1.0, 2.0, 3.0])
         self.pg = object()  # sentinel; real value only matters to dist.all_reduce
+        p = patch("torch.distributed.get_world_size", return_value=1)
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_no_process_group_skips_all_reduce(self):
         alm = ALM(m=3, lr=0.1, penalty=1.0)
@@ -400,7 +403,7 @@ class TestALMDDP(unittest.TestCase):
             alm.update(self.constraints)
         mock_ar.assert_called_once()
         _, kwargs = mock_ar.call_args
-        self.assertEqual(kwargs['op'], dist.ReduceOp.AVG)
+        self.assertEqual(kwargs['op'], dist.ReduceOp.SUM)
         self.assertEqual(kwargs['group'], self.pg)
 
     def test_update_uses_reduced_constraints(self):

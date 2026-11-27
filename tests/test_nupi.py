@@ -115,16 +115,15 @@ class TestnuPIFirstStep(unittest.TestCase):
     def test_second_step_uses_general_formula(self):
         # After the first step, the t≥1 formula must kick in.
         # With ki=0.1, kp=0.5, nu=0.9 and the same c both steps:
-        #   step 1: θ₁ = ki*c,  ξ₁ = (1-nu)*c = 0.1*c
-        #   step 2: θ₂ = θ₁ + (ki + kp*(1-nu))*c - kp*(1-nu)*ξ₁
+        #   step 1: θ₁ = ki*c,  buffer stays at ξ₀ = 0
+        #   step 2: θ₂ = θ₁ + (ki + kp*(1-nu))*c - kp*(1-nu)*ξ₀
         c = torch.tensor([1.0, 2.0, 3.0])
         ki, kp, nu = 0.1, 0.5, 0.9
         opt = nuPI(m=3, nu=nu, ki=ki, kp=kp)
         opt.update(c)   # step 1
         theta1 = opt.duals.clone()  # = ki*c
-        xi1 = (1 - nu) * c          # buffer after step 1
         opt.update(c)   # step 2
-        expected = theta1 + (ki + kp * (1 - nu)) * c - kp * (1 - nu) * xi1
+        expected = theta1 + (ki + kp * (1 - nu)) * c
         self.assertTrue(torch.allclose(opt.duals, expected))
 
     def test_initialized_flag_set_after_first_update(self):

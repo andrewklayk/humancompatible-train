@@ -81,9 +81,7 @@ class ALM(DualOptimizer):
                 f"Expected a Boolean value for restart, got {type(restart)}"
             )
 
-        duals, settings = cls._base_group(
-            m, init_duals, dual_range, is_ineq, device
-        )
+        duals, settings = cls._base_group(m, init_duals, dual_range, is_ineq, device)
         settings.update(
             {
                 "lr": lr,
@@ -107,7 +105,7 @@ class ALM(DualOptimizer):
         dual_range: tuple[float, float] = None,
         is_ineq: bool = None,
         restart: bool = None,
-        device = None,
+        device=None,
         *,
         name: str = None,
     ) -> None:
@@ -163,8 +161,7 @@ class ALM(DualOptimizer):
     # ------------------------------------------------------------------ #
 
     def _ascent_direction(self, group: dict[str, Any], c: Tensor) -> Tensor:
-        """This group's dual ascent direction, i.e. the surrogate's gradient in the duals.
-        """
+        """This group's dual ascent direction, i.e. the surrogate's gradient in the duals."""
         if self.augmentation in ("quadratic", None) or not group.get("is_ineq"):
             return c
         duals = group["params"][0]
@@ -202,7 +199,7 @@ class ALM(DualOptimizer):
                 step = lam_star - snapshot
             lagrangian.add_(lam_star @ c)
             lagrangian.add_(step.dot(step), alpha=-1.0 / (2 * rho))
-        else:   
+        else:
             lagrangian.add_(snapshot @ c)
             lagrangian.add_(0.5 * rho * torch.dot(c, c))
 
@@ -248,9 +245,7 @@ def _update_duals(
         duals.masked_fill_(check < 0, 0.0)
 
 
-
-ALM.__doc__ = (
-    r"""
+ALM.__doc__ = r"""
     A Dual Optimizer that works on the dual maximization tasks according to the (Augmented) Lagrangian rule. Creates and updates dual variables. Reference: https://doi.org/10.48550/arXiv.2504.07607
 
     By default (``augmentation=None``, ``penalty=0``), this is dual ascent on the
@@ -355,4 +350,3 @@ ALM.__doc__ = (
         reused here because it divides by :math:`\lambda` and so breaks at
         :math:`\lambda = 0`.
     """
-)
