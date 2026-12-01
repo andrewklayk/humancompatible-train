@@ -13,11 +13,11 @@ class nuPI(DualOptimizer):
     def __init__(
         self,
         m: int = None,
-        nu: float = 0.01,
+        nu: float = 0.99,
         init_duals: float | Tensor = None,
         *,
         dual_range: Tuple[float, float] = (-100.0, 100.0),
-        ki: float = 0.01,
+        ki: float = 0.1,
         kp: float = 1.0,
         is_ineq: bool = False,
         device=None,
