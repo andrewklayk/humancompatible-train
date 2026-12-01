@@ -18,6 +18,7 @@ from l0_layers import L0Linear
 from typing import Dict, List, Optional, Tuple, Type
 from humancompatible.train.dual_optim import ALM, PBM, nuPI, iALM
 from humancompatible.train.dual_optim import MoreauEnvelope
+from humancompatible.train.sqp.ghost import GhostConfig, GhostSQP
 from torch.optim import Adam
 from datasets import Dataset
 import argparse
@@ -26,6 +27,7 @@ import csv
 import hashlib
 import json
 import time
+import numpy as np
 
 def load_code_ds_data():
     """
@@ -338,14 +340,18 @@ def default_params(method="spbm"):
         }
 
     elif method == "sqp":
-        params["sqp"] = {         
-            "rho": 1.0,
-            "sigma": 1.0,
-            "gamma": 0.1,
-            "init_duals": 0.001,    
-            "dual_range": (-100.0, 100.0),
-            "is_ineq": True,
+        params["sqp"] = {      
+            "tau": 1.0,
+            "rho": 0.8,
+            "lambda_": 0.5, # lambda closer to 1 enforces the constraint more strongly
+            "gamma_lr": 0.00005, # weights lr
+            "gamma_gates": 1.0, # gates lr
+            "beta": None,
+            "solve_dual": True,
+            "solve_relaxed": True,
+            "monte_carlo_sampling": False
         }
+            
     else:
         raise ValueError(f"unknown method: {method}")
 
@@ -391,6 +397,31 @@ def create_primal_dual_optimizer(model, params, sparse_layers_dict):
         # create a dual optimizer
         optimizer_dual = iALM(m=n_constraints, device=params["device"], **params["iALM"])
 
+    if params['method'] == 'sqp':
+        # create an sqp solver
+        params_ghost = {      
+                    "tau": params["sqp"]["tau"],
+                    "rho": params["sqp"]["rho"],
+                    "lambda_": params["sqp"]["lambda_"], # lambda closer to 1 enforces the constraint more strongly
+                    "gamma0": params["sqp"]["gamma_lr"], # weights lr
+                    "beta": None,
+                    "solve_dual": params["sqp"]["solve_dual"],
+                    "solve_relaxed": params["sqp"]["solve_relaxed"],
+                    "monte_carlo_sampling": False
+                }
+        ghost_config = GhostConfig(**params_ghost)
+        optimizer_primal = GhostSQP(
+            model,
+            objective_fn=None,
+            constraint_fns=None,
+            sampler = None,
+            cfg=ghost_config,
+            rng=np.random.default_rng(0)
+        )
+
+        # set a dual optimizer to None - the dual is solved inside the GhostSQP
+        optimizer_dual = None
+
     return optimizer_primal, optimizer_dual
 
 def inner_train_loop(model, train_dataloader, eval_dataloader,
@@ -419,19 +450,21 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
     num_training_steps = num_epochs * num_update_steps_per_epoch
 
     # setup lr scheduler
-    lr_scheduler_primal = get_scheduler(
-        name="linear",
-        optimizer=primal_optimizer,
-        num_warmup_steps=1_000,
-        num_training_steps=num_training_steps // gradient_accumulation_steps,
-    )
+    if method != "sqp":
+        lr_scheduler_primal = get_scheduler(
+            name="linear",
+            optimizer=primal_optimizer,
+            num_warmup_steps=1_000,
+            num_training_steps=num_training_steps // gradient_accumulation_steps,
+        )
+
 
     # train the model
     model.train()
     completed_steps = 0
     for epoch in range(num_epochs):
         for step, batch in tqdm(
-            enumerate(train_dataloader, start=1), total=num_training_steps
+            enumerate(train_dataloader, start=1 if method == "sqp" else 0), total=num_training_steps
         ):
             
             input_ids = batch["input_ids"].to("cuda")
@@ -488,6 +521,20 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                     # step the scheduler + info
                     lr_scheduler_primal.step()
                     completed_steps += 1
+
+            # sqp implementation - does not offer gradient accumulation
+            elif method == "sqp":
+
+                # compute the constraints
+                constraints = compute_constraints(sparse_layers_dict, per_layer=params['per_layer']) - params['target_density']
+
+                # step the optimizer
+                primal_optimizer.step(loss=loss, constraints=constraints)
+
+                # sqp is too slow to run for 40k steps, so we break it here just to check the speed of sqp
+                train_time = train_time + now - t0
+                print("Token throughput: ", 8*1024 / (train_time) / 1e3)
+                break 
 
             # update loop for constrained case
             elif method == "spbm" or method == "alm" or method == "nupi" or method == "iALM":

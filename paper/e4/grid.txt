@@ -44,3 +44,6 @@
 --method iALM --set iALM.gamma=0.01 --set iALM.sigma=1.00 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
 --method iALM --set iALM.gamma=0.1 --set iALM.sigma=1.05 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
 --method iALM --set iALM.gamma=0.01 --set iALM.sigma=1.05 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+
+# SQP here
+--method sqp  --set sqp.gamma_gates=1.0 --set sqp.gamma_lr=0.00005 --set sqp.lambda_=0.8 --set batch_size=8 --set per_layer=False
