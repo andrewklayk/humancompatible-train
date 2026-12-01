@@ -16,7 +16,7 @@ import itertools
 from datetime import datetime
 from l0_layers import L0Linear
 from typing import Dict, List, Optional, Tuple, Type
-from humancompatible.train.dual_optim import ALM, PBM, nuPI
+from humancompatible.train.dual_optim import ALM, PBM, nuPI, iALM
 from humancompatible.train.dual_optim import MoreauEnvelope
 from torch.optim import Adam
 from datasets import Dataset
@@ -329,11 +329,22 @@ def default_params(method="spbm"):
 
     elif method == "iALM":
         params["iALM"] = {         
-            "lr": 1e-1,         
+            "rho": 1.0,
+            "sigma": 1.0,
+            "gamma": 0.1,
             "init_duals": 0.001,    
             "dual_range": (-100.0, 100.0),
             "is_ineq": True,
-            "rho": 1.0  
+        }
+
+    elif method == "sqp":
+        params["sqp"] = {         
+            "rho": 1.0,
+            "sigma": 1.0,
+            "gamma": 0.1,
+            "init_duals": 0.001,    
+            "dual_range": (-100.0, 100.0),
+            "is_ineq": True,
         }
     else:
         raise ValueError(f"unknown method: {method}")
@@ -351,53 +362,34 @@ def create_primal_dual_optimizer(model, params, sparse_layers_dict):
             ])
         return optimizer_primal, None
 
+    # create a primal optimizer - this part is common for all constrained methods
+    params_dict, sparse_layers_dict = get_grouped_params(model)
+    optimizer_primal = AdamW([ # IMPORTANT: the network weights shuold be on the first position - important for weight clipping!
+                    {"params": params_dict["net"],   "lr": params['primal_lr'], "weight_decay": 0.01},  # params of the network
+                    {"params": params_dict["gates"], "lr": params['primal_lr_gates'], "weight_decay": 0.0},   # params of the gates
+                ])
+
+    # get number of constraints
+    n_constraints = len(sparse_layers_dict["sparse_layers"]) if params["per_layer"] else 1
 
     if params['method'] == 'spbm':
 
-        # create a primal optimizer
-        params_dict, sparse_layers_dict = get_grouped_params(model)
-        optimizer_primal = AdamW([ # IMPORTANT: the network weights shuold be on the first position - important for weight clipping!
-                        {"params": params_dict["net"],   "lr": params['primal_lr'], "weight_decay": 0.01},  # params of the network
-                        {"params": params_dict["gates"], "lr": params['primal_lr_gates'], "weight_decay": 0.0},   # params of the gates
-                    ])
-
-        # create a dual optimizer
-        n_constraints = len(sparse_layers_dict["sparse_layers"]) if params["per_layer"] else 1
+        # create a dual optimizer and add moreau envelope to the primal optimizer
         optimizer_primal = MoreauEnvelope(optimizer_primal, **params["moreau"], blacklist=[1]) # do not apply Moreau smoothing to the gates (index 1)
         optimizer_dual = PBM(m=n_constraints, device=params["device"], **params["spbm"])
-
         return optimizer_primal, optimizer_dual
 
     if params['method'] == 'alm':
-
-        # create a primal optimizer
-        params_dict, sparse_layers_dict = get_grouped_params(model)
-        optimizer_primal = AdamW([ # IMPORTANT: the network weights shuold be on the first position - important for weight clipping!
-                        {"params": params_dict["net"],   "lr": params['primal_lr'], "weight_decay": 0.01},  # params of the network
-                        {"params": params_dict["gates"], "lr": params['primal_lr_gates'], "weight_decay": 0.0},   # params of the gates
-                    ])
-
         # create a dual optimizer
-        n_constraints = len(sparse_layers_dict["sparse_layers"]) if params["per_layer"] else 1
         optimizer_dual = ALM(m=n_constraints, device=params["device"], **params["alm"])
 
     if params['method'] == 'nupi':
-
-        # create a primal optimizer
-        params_dict, sparse_layers_dict = get_grouped_params(model)
-        optimizer_primal = AdamW([ # IMPORTANT: the network weights shuold be on the first position - important for weight clipping!
-                        {"params": params_dict["net"],   "lr": params['primal_lr'], "weight_decay": 0.01},  # params of the network
-                        {"params": params_dict["gates"], "lr": params['primal_lr_gates'], "weight_decay": 0.0},   # params of the gates
-                    ])
-        
         # create a dual optimizer
-        n_constraints = len(sparse_layers_dict["sparse_layers"]) if params["per_layer"] else 1
         optimizer_dual = nuPI(m=n_constraints, device=params["device"], **params["nupi"])
         
     if params['method'] == 'iALM':
-
-        pass
-        print('todo: implement iALM')
+        # create a dual optimizer
+        optimizer_dual = iALM(m=n_constraints, device=params["device"], **params["iALM"])
 
     return optimizer_primal, optimizer_dual
 
@@ -439,7 +431,7 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
     completed_steps = 0
     for epoch in range(num_epochs):
         for step, batch in tqdm(
-            enumerate(train_dataloader, start=0), total=num_training_steps
+            enumerate(train_dataloader, start=1), total=num_training_steps
         ):
             
             input_ids = batch["input_ids"].to("cuda")
@@ -498,7 +490,7 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                     completed_steps += 1
 
             # update loop for constrained case
-            elif method == "spbm" or method == "alm" or method == "nupi":
+            elif method == "spbm" or method == "alm" or method == "nupi" or method == "iALM":
 
                 if step % (gradient_accumulation_steps - 1) != 0: # still accumulating for gradient_accumulation_steps - 1 steps - last step is performed in the else statement
 
@@ -625,7 +617,7 @@ def apply_overrides(params, overrides):
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--method", default="alm", choices=["unconstrained", "spbm", "alm", "nupi", "iALM"])
+    parser.add_argument("--method", default="alm", choices=["unconstrained", "spbm", "alm", "nupi", "iALM", "sqp"])
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                         help="override a default_params entry, e.g. --set primal_lr=1e-4 --set spbm.kappa=0.5")

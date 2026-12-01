@@ -40,4 +40,7 @@
 --method nupi  --set nupi.nu=0.9 --set nupi.ki=0.9 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
 
 # iALM 
---method iALM --set iALM. --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method iALM --set iALM.gamma=0.1 --set iALM.sigma=1.00 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method iALM --set iALM.gamma=0.01 --set iALM.sigma=1.00 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method iALM --set iALM.gamma=0.1 --set iALM.sigma=1.05 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method iALM --set iALM.gamma=0.01 --set iALM.sigma=1.05 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
