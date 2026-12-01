@@ -16,7 +16,7 @@ import itertools
 from datetime import datetime
 from l0_layers import L0Linear
 from typing import Dict, List, Optional, Tuple, Type
-from humancompatible.train.dual_optim import ALM, PBM
+from humancompatible.train.dual_optim import ALM, PBM, nuPI
 from humancompatible.train.dual_optim import MoreauEnvelope
 from torch.optim import Adam
 from datasets import Dataset
@@ -73,7 +73,7 @@ def tokenize_curry_lamma(tokenizer, context_length):
 
     def tokenize(element):
         """
-        Tokenize function that gets rid of texts that are smaller than context_length
+        Tokenize function that adds a EOS token at the end of each string.
         """
         outputs = tokenizer(element["content"])
         return { "input_ids": [ids + [tokenizer.eos_token_id] for ids in outputs["input_ids"]]}
@@ -317,6 +317,24 @@ def default_params(method="spbm"):
             "penalty": 1.0
 
         }
+    elif method == "nupi":
+        params["nupi"] = {         
+            "nu": 0.99,
+            "ki": 0.1,
+            "kp": 1.0,        
+            "init_duals": 0.001,    
+            "dual_range": (-100.0, 100.0),
+            "is_ineq": True
+        }
+
+    elif method == "iALM":
+        params["iALM"] = {         
+            "lr": 1e-1,         
+            "init_duals": 0.001,    
+            "dual_range": (-100.0, 100.0),
+            "is_ineq": True,
+            "rho": 1.0  
+        }
     else:
         raise ValueError(f"unknown method: {method}")
 
@@ -363,13 +381,30 @@ def create_primal_dual_optimizer(model, params, sparse_layers_dict):
         n_constraints = len(sparse_layers_dict["sparse_layers"]) if params["per_layer"] else 1
         optimizer_dual = ALM(m=n_constraints, device=params["device"], **params["alm"])
 
-        return optimizer_primal, optimizer_dual
+    if params['method'] == 'nupi':
+
+        # create a primal optimizer
+        params_dict, sparse_layers_dict = get_grouped_params(model)
+        optimizer_primal = AdamW([ # IMPORTANT: the network weights shuold be on the first position - important for weight clipping!
+                        {"params": params_dict["net"],   "lr": params['primal_lr'], "weight_decay": 0.01},  # params of the network
+                        {"params": params_dict["gates"], "lr": params['primal_lr_gates'], "weight_decay": 0.0},   # params of the gates
+                    ])
+        
+        # create a dual optimizer
+        n_constraints = len(sparse_layers_dict["sparse_layers"]) if params["per_layer"] else 1
+        optimizer_dual = nuPI(m=n_constraints, device=params["device"], **params["nupi"])
+        
+    if params['method'] == 'iALM':
+
+        pass
+        print('todo: implement iALM')
+
+    return optimizer_primal, optimizer_dual
 
 def inner_train_loop(model, train_dataloader, eval_dataloader,
                      num_epochs, primal_optimizer, dual_optimizer, params,
                      method='unconstrained',
                      gradient_accumulation_steps = 8, eval_steps = 1250,
-                     output_dir="saved_models/gpt2-code",
                      verbose=True,
                      sparse_layers_dict = [],
                      model_size_no_sparsity=0,
@@ -378,9 +413,6 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
     Inner training loop for training sparse llms.
     method: Options ["unconstrained", "ssl-alm", "spbm", "sqp"]
     """
-
-    # create the directory for models
-    os.makedirs(output_dir, exist_ok=True)
 
     # one row per optimizer update, flushed each row so a killed job keeps its curve
     metrics_file = open(metrics_path, "w", newline="")
@@ -466,7 +498,7 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                     completed_steps += 1
 
             # update loop for constrained case
-            elif method == "spbm" or method == "alm":
+            elif method == "spbm" or method == "alm" or method == "nupi":
 
                 if step % (gradient_accumulation_steps - 1) != 0: # still accumulating for gradient_accumulation_steps - 1 steps - last step is performed in the else statement
 
@@ -488,7 +520,7 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                     # clip the weights
                     torch.nn.utils.clip_grad_norm_(primal_optimizer.param_groups[0]['params'], 1.0) # IMPORTANT: here we assume that network weights are on the first position
 
-                    # step the weights
+                    # step all params
                     primal_optimizer.step()
                     primal_optimizer.zero_grad()
 
@@ -593,7 +625,7 @@ def apply_overrides(params, overrides):
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--method", default="alm", choices=["unconstrained", "spbm", "alm"])
+    parser.add_argument("--method", default="alm", choices=["unconstrained", "spbm", "alm", "nupi", "iALM"])
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                         help="override a default_params entry, e.g. --set primal_lr=1e-4 --set spbm.kappa=0.5")
@@ -652,8 +684,6 @@ def train_sprase_llm_code():
     cfg_hash = hashlib.md5(json.dumps({k: v for k, v in params.items() if k != 'seed'},
                                       sort_keys=True, default=str).encode()).hexdigest()[:8]
     run_name = f"{params['model_name'].split('/')[-1]}_{params['method']}_seed{params['seed']}_{cfg_hash}"
-    output_dir = os.path.join("saved_models", run_name)
-    os.makedirs(output_dir, exist_ok=True)
     run_dir = os.path.join("results", "runs", run_name)
     os.makedirs(run_dir, exist_ok=True)
     with open(os.path.join(run_dir, "params.json"), "w") as f:
@@ -664,7 +694,6 @@ def train_sprase_llm_code():
                      method=params['method'],
                      gradient_accumulation_steps=params['gradient_accumulation_steps'], 
                      eval_steps = params['eval_steps'],
-                     output_dir=output_dir,
                      verbose=params['verbose'],
                      sparse_layers_dict = sparse_layers_dict,
                      model_size_no_sparsity= sum(p.numel() for p in params_dict["net"]),
@@ -678,4 +707,3 @@ if __name__ == "__main__":
     # train_llm_trainer()   
     # train_lamma()
     train_sprase_llm_code()
-

@@ -14,7 +14,7 @@ class iALM(DualOptimizer):
     def __init__(
         self,
         m: int = None,
-        beta: float = 1.0,
+        rho: float = 1.0,
         sigma: float = 1.0,
         gamma: float = 1.0,
         init_duals: float | Tensor = None,
@@ -32,7 +32,7 @@ class iALM(DualOptimizer):
         self.penalty = penalty
         params, settings = self._make_group(
             m,
-            beta,
+            rho,
             sigma,
             gamma,
             momentum,
@@ -46,11 +46,11 @@ class iALM(DualOptimizer):
             settings["name"] = name
         super().__init__(
             [{"params": params, **settings}],
-            # beta/sigma/gamma are tensors in the group, which _scalar_defaults
+            # rho/sigma/gamma are tensors in the group, which _scalar_defaults
             # drops, so later groups inherit them from these floats instead.
             {
                 **self._scalar_defaults(settings),
-                "beta": beta,
+                "rho": rho,
                 "sigma": sigma,
                 "gamma": gamma,
             },
@@ -61,7 +61,7 @@ class iALM(DualOptimizer):
     def _make_group(
         cls,
         m: int = None,
-        beta: float = None,
+        rho: float = None,
         sigma: float = None,
         gamma: float = None,
         momentum: float = None,
@@ -81,9 +81,9 @@ class iALM(DualOptimizer):
         duals, settings = cls._base_group(m, init_duals, dual_range, is_ineq, device)
         settings.update(
             {
-                # beta is advanced in place by the sigma schedule, so it is a
+                # rho is advanced in place by the sigma schedule, so it is a
                 # tensor rather than a plain float.
-                "beta": Parameter(torch.tensor(beta), requires_grad=False),
+                "rho": Parameter(torch.tensor(rho), requires_grad=False),
                 "sigma": Parameter(torch.tensor(sigma), requires_grad=False),
                 "gamma": Parameter(torch.tensor(gamma), requires_grad=False),
                 "momentum": momentum,
@@ -98,7 +98,7 @@ class iALM(DualOptimizer):
     def add_constraint_group(
         self,
         m: int = None,
-        beta: float = None,
+        rho: float = None,
         sigma: float = None,
         gamma: float = None,
         momentum: float = None,
@@ -115,11 +115,11 @@ class iALM(DualOptimizer):
 
         :param m: Size of group (number of dual variables to add)
         :type m: int
-        :param beta: Dual variable update rate
-        :type beta: float
-        :param sigma: Multiplier for increasing `beta`
+        :param rho: Dual variable update rate
+        :type rho: float
+        :param sigma: Multiplier for increasing `rho`
         :type sigma: float
-        :param gamma: Penalty update parameter
+        :param gamma: Dual update parameter
         :type gamma: float
         :param momentum: Momentum for dual variable updates
         :type momentum: float
@@ -138,7 +138,7 @@ class iALM(DualOptimizer):
             Parameters here will default to values set when initializing the dual optimizer.
         """
         d = self.defaults
-        beta = d["beta"] if beta is None else beta
+        rho = d["rho"] if rho is None else rho
         sigma = d["sigma"] if sigma is None else sigma
         gamma = d["gamma"] if gamma is None else gamma
         # Resolved together: _make_group defaults dampening to momentum, which
@@ -156,7 +156,7 @@ class iALM(DualOptimizer):
 
         params, settings = self._make_group(
             m,
-            beta,
+            rho,
             sigma,
             gamma,
             momentum,
@@ -183,7 +183,7 @@ class iALM(DualOptimizer):
 
         _update_duals(
             group["params"][0],
-            group.get("beta"),
+            group.get("rho"),
             group.get("gamma"),
             buffer if momentum > 0 else c,
         )
@@ -191,18 +191,18 @@ class iALM(DualOptimizer):
     def _add_constraint_contributions(
         self, lagrangian: Tensor, group: dict[str, Any], snapshot: Any, c: Tensor
     ) -> None:
-        # The quadratic term uses this group's current beta, i.e. the value
+        # The quadratic term uses this group's current rho, i.e. the value
         # before _end_of_step applies the sigma schedule, and acts on the
         # violation only for inequality groups (see _penalty_constraints).
         lagrangian.add_(snapshot @ c)
         c_pen = c.clamp(min=0.0) if group.get("is_ineq") else c
-        lagrangian.add_(0.5 * group.get("beta") * torch.dot(c_pen, c_pen))
+        lagrangian.add_(0.5 * group.get("rho") * torch.dot(c_pen, c_pen))
 
     def _end_of_step(self) -> None:
         # Advanced once per step, after every group's surrogate term has been
-        # accumulated with the pre-update beta.
+        # accumulated with the pre-update rho.
         for group in self.param_groups:
-            group["beta"].mul_(group["sigma"])
+            group["rho"].mul_(group["sigma"])
 
     def _extra_state(self) -> dict[str, Any]:
         return {"penalty": self.penalty}
@@ -222,12 +222,12 @@ def _update_c_buffers(
 
 def _update_duals(
     duals: Tensor,
-    beta: float,
+    rho: float,
     gamma: float,
     buffer: Tensor,
 ) -> None:
 
-    update_mult = torch.min(beta, gamma / torch.linalg.norm(buffer))
+    update_mult = torch.min(rho, gamma / torch.linalg.norm(buffer))
     duals.add_(buffer, alpha=update_mult)
 
 
@@ -239,32 +239,32 @@ iALM.__doc__ = (
 
     .. math::
 
-        \pmb{\lambda}_{t+1} & \leftarrow \pmb{\lambda}_t + \min\left\{ \beta_k, \frac{\gamma_k}{\|\mathbf{c}_t(\theta_t)\|} \right\} \mathbf{c}_t(\theta_{t})
+        \pmb{\lambda}_{t+1} & \leftarrow \pmb{\lambda}_t + \min\left\{ \rho_k, \frac{\gamma_k}{\|\mathbf{c}_t(\theta_t)\|} \right\} \mathbf{c}_t(\theta_{t})
 
-        \mathcal{L}_{t+1} & \leftarrow f_t(\theta_{t}) + \pmb{\lambda}_{t+1}^T \mathbf{c}_t(\theta_{t}) + \frac{\beta_k}{2} \| \mathbf{c}_t(\theta_{t}) \|^2_2
+        \mathcal{L}_{t+1} & \leftarrow f_t(\theta_{t}) + \pmb{\lambda}_{t+1}^T \mathbf{c}_t(\theta_{t}) + \frac{\rho_k}{2} \| \mathbf{c}_t(\theta_{t}) \|^2_2
 
-    After each update, every group's :math:`\beta` is multiplied by its
+    After each update, every group's :math:`\rho` is multiplied by its
     :math:`\sigma`, giving the geometric penalty schedule of the inexact ALM.
 
     For constraint groups registered with ``is_ineq=True`` the quadratic term acts
-    on the violation, :math:`\frac{\beta_k}{2} \| [\mathbf{c}_t(\theta_t)]_+ \|^2_2`,
+    on the violation, :math:`\frac{\rho_k}{2} \| [\mathbf{c}_t(\theta_t)]_+ \|^2_2`,
     since penalising the raw value of an inequality constraint would also penalise
     being strictly feasible. The linear term and the dual update always use the raw
-    values. Note that :math:`\beta` is simultaneously the quadratic coefficient and
+    values. Note that :math:`\rho` is simultaneously the quadratic coefficient and
     the dual step size, so unlike :class:`~.alm.ALM` this method cannot be reduced
     to a pure Lagrangian by setting its penalty to zero.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
-    :param beta: Dual variable update rate; also the coefficient of the quadratic penalty term.
-    :type beta: float
-    :param sigma: Multiplier for increasing`beta`.
+    :param rho: Dual variable update rate; also the coefficient of the quadratic penalty term.
+    :type rho: float
+    :param sigma: Multiplier for increasing`rho`.
     :type sigma: float
-    :param gamma: Penalty update parameter.
+    :param gamma: Dual update parameter.
     :type gamma: float
     :param init_duals: Initial values for the new dual variables. Defaults to 0 for all.
     :type init_duals: float | Tensor
-    :param penalty: Accepted for API stability and stored in the state dict, but **not used**: the quadratic term is scaled by the per-group `beta`.
+    :param penalty: Accepted for API stability and stored in the state dict, but **not used**: the quadratic term is scaled by the per-group `rho`.
     :type penalty: float
     :param dual_range: Safeguarding range for dual variables; they will be`clamp`-ed to this range.
     :type dual_range: Tuple[float, float]

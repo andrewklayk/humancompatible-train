@@ -27,3 +27,17 @@
 #--method alm --set alm.lr=0.01 --set primal_lr_gates=1.0 --set primal_lr=0.00005
 #--method alm --set alm.lr=0.1 --set primal_lr_gates=3.0 --set primal_lr=0.00005
 #--method alm --set alm.lr=0.01 --set primal_lr_gates=3.0 --set primal_lr=0.00005
+
+
+# nuPI here
+--method nupi  --set nupi.nu=0.99 --set nupi.ki=0.1 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.99 --set nupi.ki=0.2 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.99 --set nupi.ki=0.5 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.99 --set nupi.ki=0.9 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.9 --set nupi.ki=0.1 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.9 --set nupi.ki=0.2 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.9 --set nupi.ki=0.5 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.9 --set nupi.ki=0.9 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+
+# iALM 
+--method iALM --set iALM. --set primal_lr_gates=1.0 --set primal_lr=0.00005
