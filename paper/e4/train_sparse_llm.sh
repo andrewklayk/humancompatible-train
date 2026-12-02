@@ -1,7 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=sparse_llm_train
 #SBATCH --output=./results/logs/sparse_llm_train_%A_%a.out
-#SBATCH --error=./results/logs/sparse_llm_train_%A_%a.err
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=8
@@ -19,8 +18,7 @@
 
 # set  the grid and seeds variables
 GRID="${GRID:-grid.txt}"
-# SEEDS=(${SEEDS:-0 1 2})
-SEEDS=(${SEEDS:-0})
+SEEDS=(${SEEDS:-0 1 2})
 
 # parse the grid file
 mapfile -t LINES < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$GRID")
