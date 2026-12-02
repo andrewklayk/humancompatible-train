@@ -58,6 +58,7 @@ def main(cfg: DictConfig):
         base_batch=cfg.method.base_batch,
         tau=cfg.method.tau,
         rho=cfg.method.rho,
+        beta=cfg.method.beta if not cfg.method.solve_relaxed else None,
         lambda_=cfg.method.lambda_,
         gamma0=cfg.method.gamma0,
         gamma_power=cfg.method.gamma_power,
@@ -97,10 +98,33 @@ def eval_model(model, dataset):
     loss = bce(preds, labels)
     return loss, constraint
 
+def full_eval_dict(model, datasets, epoch):
+    with torch.no_grad():
+        train_loss, train_constraint = eval_model(model, datasets["train"])
+        val_loss, val_constraint = eval_model(model, datasets["val"])
+        test_loss, test_constraint = eval_model(model, datasets["test"])
+
+    res_dict = {}
+    res_dict.update({f"train_c{j}": train_constraint[j].item() for j in range(len(train_constraint))})
+    res_dict.update({f"val_c{j}": val_constraint[j].item() for j in range(len(val_constraint))})
+    res_dict.update({f"test_c{j}": test_constraint[j].item() for j in range(len(test_constraint))})
+    res_dict.update({
+        "epoch": epoch,
+        "train_loss": train_loss.item(),
+        "val_loss": val_loss.item(),
+        "test_loss": test_loss.item(),
+    })
+    return res_dict
+
 def train_ghost(model: FairnessClassifier, loader, datasets, solver, bound, epochs) -> pd.DataFrame:
     history = []
+    
+    model.eval()
+    res_dict = full_eval_dict(model, datasets, 0)
+    history.append(res_dict)
+    model.train()
 
-    for epoch in range(epochs):
+    for epoch in range(1, epochs + 1):
         for step, (feat, sens, labels) in enumerate(loader):
 
             preds, c = model(feat, sens)
@@ -110,24 +134,10 @@ def train_ghost(model: FairnessClassifier, loader, datasets, solver, bound, epoc
 
         # evaluate on validation set
         model.eval()
-        with torch.no_grad():
-            train_loss, train_constraint = eval_model(model, datasets["train"])
-            val_loss, val_constraint = eval_model(model, datasets["val"])
-            test_loss, test_constraint = eval_model(model, datasets["test"])
-
-        res_dict = {}
-        res_dict.update({f"train_c{j}": train_constraint[j].item() for j in range(len(train_constraint))})
-        res_dict.update({f"val_c{j}": val_constraint[j].item() for j in range(len(val_constraint))})
-        res_dict.update({f"test_c{j}": test_constraint[j].item() for j in range(len(test_constraint))})
-        res_dict.update({
-            "step": step,
-            "train_loss": train_loss.item(),
-            "val_loss": val_loss.item(),
-            "test_loss": test_loss.item(),
-        })
+        res_dict = full_eval_dict(model, datasets, 0)
         history.append(res_dict)
         model.train()
-    print(step)
+
     return pd.DataFrame(history)
         
 
