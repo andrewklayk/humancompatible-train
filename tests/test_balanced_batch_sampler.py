@@ -217,6 +217,10 @@ class TestBalancedBatchSampler(unittest.TestCase):
                 batch_size=6,
             )
 
+    def test_overlapping_groups_raises(self):
+        with self.assertRaises(ValueError):
+            BalancedBatchSampler(group_indices=[[0, 1, 2], [2, 3, 4]], batch_size=2)
+
     def test_no_group_spec_raises(self):
         with self.assertRaises(ValueError):
             BalancedBatchSampler(batch_size=6)
