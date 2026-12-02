@@ -1,6 +1,7 @@
 # --- Project ---
 # Data, models, run outputs
 data/
+!paper/e1_fairness/conf/data/
 outputs/
 .hydra
 selection

@@ -197,9 +197,9 @@ nuPI.__doc__ = r"""
     :type init_duals: float | Tensor
     :param dual_range: Safeguarding range for dual variables; they will be`clamp`-ed to this range.
     :type dual_range: Tuple[float, float]
-    :param ki: Integral gain (the dual step size of plain gradient ascent).
+    :param ki: Integral gain ("step size").
     :type ki: float
-    :param kp: Proportional gain.
+    :param kp: Proportional gain ("damping"), recommended > 1.
     :type kp: float
     :param is_ineq: Whether to treat the constraints as equality or inequality. If`True`, dual variables will be decreased on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
     :type is_ineq: bool

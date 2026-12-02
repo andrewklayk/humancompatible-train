@@ -4,20 +4,13 @@ import torch
 
 from humancompatible.train.fairness import demographic_parity, equalized_odds, loss_gap
 
-try:
-    import fairret  # noqa: F401
-    HAS_FAIRRET = True
-except ImportError:
-    HAS_FAIRRET = False
-
 # 3 groups; group 2 is absent from the batch.
 SENS = torch.tensor([[1., 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0]])
 PRED = torch.tensor([0.9, 0.7, 0.2, 0.4], requires_grad=True)
 LABEL = torch.tensor([1., 0, 1, 0])
 
 
-@unittest.skipUnless(HAS_FAIRRET, "fairret not installed")
-class TestFairretConstraints(unittest.TestCase):
+class TestRateConstraints(unittest.TestCase):
     def test_demographic_parity(self):
         c = demographic_parity(PRED, SENS)
         # ordered pairs (0,1),(0,2),(1,0),(1,2),(2,0),(2,1); rates 0.8, 0.3, absent
@@ -26,6 +19,20 @@ class TestFairretConstraints(unittest.TestCase):
         c[0].backward()
         self.assertTrue(PRED.grad.abs().sum() > 0)
         PRED.grad = None
+
+    def test_demographic_parity_absolute(self):
+        # unordered pairs (0,1),(0,2),(1,2)
+        c = demographic_parity(PRED, SENS, absolute=True)
+        torch.testing.assert_close(c, torch.tensor([0.5, 0, 0]).detach())
+
+    def test_demographic_parity_overall(self):
+        # rates 0.8, 0.3, absent; batch-wide rate 0.55
+        c = demographic_parity(PRED, SENS, mode="overall")
+        torch.testing.assert_close(c, torch.tensor([-0.25, 0.25, 0]))
+        c = demographic_parity(PRED, SENS, mode="overall", ratio=True)
+        torch.testing.assert_close(c, torch.tensor([-0.25, 0.25, 0]) / 0.55)
+        with self.assertRaises(ValueError):
+            demographic_parity(PRED, SENS, ratio=True)
 
     def test_equalized_odds(self):
         c = equalized_odds(PRED, SENS, LABEL)
@@ -42,6 +49,23 @@ class TestLossGap(unittest.TestCase):
         torch.testing.assert_close(c, torch.tensor([0., 0, 0, 0, 0, 0]))
         c = loss_gap(torch.tensor([1., 3, 0, 0]), SENS)
         torch.testing.assert_close(c[[0, 2]], torch.tensor([2., -2]))
+        c = loss_gap(torch.tensor([0., 0, 1, 3]), SENS, absolute=True)
+        torch.testing.assert_close(c, torch.tensor([2., 0, 0]))
+
+    def test_loss_gap_overall(self):
+        # group means 1, 3, absent -> batch mean is 2
+        loss = torch.tensor([0., 2, 4, 2])
+        c = loss_gap(loss, SENS, mode="overall")
+        torch.testing.assert_close(c, torch.tensor([-1., 1, 0]))
+        # unequal group sizes: group means 8, 0; batch mean 2 (not their average 4)
+        sens = torch.tensor([[1., 0, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]])
+        loss = torch.tensor([8., 0, 0, 0])
+        torch.testing.assert_close(loss_gap(loss, sens, mode="overall"), torch.tensor([6., -2, 0]))
+        torch.testing.assert_close(loss_gap(loss, sens, mode="overall", ratio=True), torch.tensor([3., -1, 0]))
+        torch.testing.assert_close(loss_gap(loss, sens, mode="overall", absolute=True), torch.tensor([6., 2, 0]))
+        torch.testing.assert_close(
+            loss_gap(loss, sens, mode="overall", absolute=True, ratio=True), torch.tensor([3., 1, 0])
+        )
 
 
 if __name__ == "__main__":

@@ -4,6 +4,33 @@ from torch.utils.data import Sampler
 from typing import Iterable, Optional
 
 
+def to_group_indices(group_onehot, group_indices):
+    """Validate the group spec (exactly one of one-hot / index lists, no overlap) and return index lists."""
+    if group_indices is None and group_onehot is None:
+        raise ValueError(
+            f"Exactly one of`group_indices`,`group_onehot`must be`None`"
+        )
+    if group_indices is not None and group_onehot is not None:
+        raise ValueError(
+            f"Exactly one of`group_indices`,`group_onehot`must be`None`, got both"
+        )
+
+    # convert one-hot group masks (fairret style) to group indices
+    if group_onehot is not None:
+        group_onehot = group_onehot.cpu().numpy()
+        group_indices = [
+            np.flatnonzero(group_onehot[:, gr] == 1)
+            for gr in range(group_onehot.shape[-1])
+        ]
+
+    all_indices = np.concatenate([np.asarray(g, dtype=int) for g in group_indices])
+    if len(np.unique(all_indices)) != len(all_indices):
+        raise ValueError(
+            "Groups must not overlap: some samples belong to more than one group."
+        )
+    return group_indices
+
+
 class BalancedBatchSampler(Sampler):
     """
     A Sampler that yields an equal number of samples from each groups specified with either one-hot encoding or indices.
@@ -37,6 +64,7 @@ class BalancedBatchSampler(Sampler):
     :param generator: Optional ``torch.Generator`` for reproducible sampling. Its device is the one the shuffles are drawn on; a CPU generator is used when none is given.
     :type generator: torch.Generator
     """
+
     def __init__(
         self,
         group_onehot: Optional[torch.Tensor] = None,
@@ -44,26 +72,10 @@ class BalancedBatchSampler(Sampler):
         batch_size: int = 1,
         drop_last: bool = True,
         extend_groups: Optional[bool | Iterable[int]] = None,
-        generator: Optional[torch.Generator]=None
+        generator: Optional[torch.Generator] = None,
     ):
 
-        if group_indices is None and group_onehot is None:
-            raise ValueError(
-                f"Exactly one of`group_indices`,`group_onehot`must be`None`"
-            )
-        if group_indices is not None and group_onehot is not None:
-            raise ValueError(
-                f"Exactly one of`group_indices`,`group_onehot`must be`None`, got both"
-            )
-
-        # convert one-hot group masks (fairret style) to group indices
-        if group_onehot is not None:
-            group_onehot = group_onehot.cpu().numpy()
-            group_indices = [
-                np.flatnonzero(group_onehot[:, gr] == 1)
-                for gr in range(group_onehot.shape[-1])
-            ]
-
+        group_indices = to_group_indices(group_onehot, group_indices)
         self._n_groups = len(group_indices)
         # Check if batch_size is divisible by the number of groups
         if not batch_size % self._n_groups == 0:
@@ -124,9 +136,7 @@ class BalancedBatchSampler(Sampler):
         n = self._n_samples_per_group
         n_batches = len(self)
         # extended groups are streamed past their size, the rest get a permutation prefix
-        streams = [
-            self._stream(size, n_batches * n) for size in self._group_sizes
-        ]
+        streams = [self._stream(size, n_batches * n) for size in self._group_sizes]
         for batch_idx in range(n_batches):
             start = batch_idx * n
             end = start + n
@@ -143,11 +153,15 @@ class BalancedBatchSampler(Sampler):
 
     def __len__(self):
         # an extended group is streamed up to the largest group; the rest bind as they are
-        return min(
-            max(self._group_sizes) if group_idx in self._extend_groups
-            else self._group_sizes[group_idx]
-            for group_idx in range(self._n_groups)
-        ) // self._n_samples_per_group
+        return (
+            min(
+                max(self._group_sizes)
+                if group_idx in self._extend_groups
+                else self._group_sizes[group_idx]
+                for group_idx in range(self._n_groups)
+            )
+            // self._n_samples_per_group
+        )
 
     @property
     def group_weights(self) -> torch.Tensor:
