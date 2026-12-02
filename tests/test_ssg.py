@@ -117,6 +117,13 @@ class TestSSGGroups(unittest.TestCase):
 
 
 class TestSSGDistributed(unittest.TestCase):
+    def setUp(self):
+        # The sentinel process group cannot answer get_world_size.
+        from unittest.mock import patch
+        p = patch("torch.distributed.get_world_size", return_value=1)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_switch_uses_reduced_constraints(self):
         from unittest.mock import patch
 

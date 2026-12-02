@@ -38,7 +38,6 @@ def direction(
         sampler,
         cfg,
         rng,
-        # TODO: replace net/objective/constraints/*_fns with one oracle(batch) callable
         objective: torch.Tensor | None = None,
         constraints: torch.Tensor | None = None,
         objective_fn: Callable[..., torch.Tensor] | None = None,
@@ -55,12 +54,14 @@ def direction(
 
     # define a solve function - solves the QP
     def solve(batch = None):
+
         if use_tensors:
             grad_f, cval, cgrad = evaluate_oracle_from_tensors(net, objective, constraints)
         else:
             grad_f, cval, cgrad = evaluate_oracle(net, objective_fn, constraint_fns, batch)
-        
+
         kappa = compute_kappa(cval, cgrad, cfg.lambda_, cfg.rho)
+
         d = solve_subproblem(grad_f, cval, cgrad, kappa, cfg.beta, cfg.tau, cfg.qp_solver, 
                             solve_dual=cfg.solve_dual, solve_relaxed=cfg.solve_relaxed)
         return d, cval, kappa
@@ -72,12 +73,10 @@ def direction(
         N = int(rng.geometric(cfg.alpha)) - 1
         p_N = cfg.alpha * (1.0 - cfg.alpha) ** N
         base = cfg.base_batch
-        # TODO: drop alias
-        J_base = base                 # level-0 (base) sample count
         J_fine = base * 2 ** (N + 1)  # fine batch; antithetic halves are base * 2^N each
 
         # Base term: level-0 direction d(x; X_base) on J_base fresh samples.
-        d_single, _, _ = solve(sampler.draw(J_base, rng))
+        d_single, _, _ = solve(sampler.draw(base, rng))
 
         # Level-N increment from a fresh fine batch and its antithetic halves.
         fine = sampler.draw(J_fine, rng)
@@ -94,7 +93,7 @@ def direction(
             "p_N": p_N,
             "kappa": kappa,
             "constraint_values": cval,
-            "n_samples": J_base + J_fine,  # distinct samples (even/odd reuse the fine batch)
+            "n_samples": base + J_fine,  # distinct samples (even/odd reuse the fine batch)
             "fine_batch": J_fine,
         }
 
@@ -111,7 +110,6 @@ def direction(
         d_tilde, cval, kappa = solve(batch)
 
         info = {
-            # TODO: N is a level index; omit N/p_N/fine_batch here
             "N": base,
             "p_N": 1.0,
             "kappa": kappa,

@@ -32,7 +32,8 @@ class MoreauEnvelope(Optimizer):
         mu: float = 2.0,
         beta: float = 0.5,
         primal_update_process_length: int = 1,
-        blacklist: list[int] | None = None, # list of indices of 'params' to not apply Moreau smoothing to
+        blacklist: list[int]
+        | None = None,  # list of indices of 'params' to not apply Moreau smoothing to
     ) -> None:
         if mu < 0:
             raise ValueError(
@@ -43,15 +44,17 @@ class MoreauEnvelope(Optimizer):
         self.primal_update_process_length = primal_update_process_length
         self.iter = 0
         self._z = {}
-        self.blacklist = blacklist or [] 
+        self.blacklist = blacklist or []
 
     def step(self) -> None:
         with torch.no_grad():
             # add smoothing term gradient to the gradient w.r.t. primal params, and update smoothing params before optimizer step
             for i, param_group in enumerate(self.optimizer.param_groups):
-                if i in self.blacklist: # if blacklisted - do not apply Moreau smoothing
+                if (
+                    i in self.blacklist
+                ):  # if blacklisted - do not apply Moreau smoothing
                     continue
-                                    
+
                 for param in param_group["params"]:
                     if param.grad is None:
                         continue
@@ -88,24 +91,11 @@ class MoreauEnvelope(Optimizer):
         # MoreauEnvelope.step class-wide and run the inner optimizer's hooks twice.
         self.__dict__.update(state)
 
-    # TODO: do we need to save the smoothing buffer?
+    # Optimizer.load_state_dict would write state/param_groups onto the wrapper,
+    # shadowing the delegation. shortcut: prox centres _z are not saved, so they
+    # restart at the current iterate on resume; save them if that matters.
+    def state_dict(self):
+        return self.optimizer.state_dict()
 
-    # def state_dict(self) -> dict[str, Any]:
-
-    #     dual_packed_state = {"smoothing_buffer": self.smoothing_buffer, "mu": self.mu, "beta": self.beta}
-    #     dual_state_dict = {"state": dual_packed_state, "param_groups": self.param_groups}
-    #     state_dict = {"primal": self.optimizer.state_dict(), "dual": dual_state_dict}
-    #     return state_dict
-
-    # def load_state_dict(self, state_dict: dict[str, Any]) -> None:
-    #     primal_state_dict = state_dict["primal"]
-    #     self.primal_optimizer.load_state_dict(primal_state_dict)
-
-    #     dual_state_dict = state_dict["dual"]
-    #     self.penalty = dual_state_dict["state"]["penalty"]
-    #     self.dual_range = dual_state_dict["state"]["dual_range"]
-    #     self.smoothing_buffer = state_dict["state"]["smoothing_buffer"]
-    #     params = dual_state_dict["param_groups"]
-    #     self.param_groups = []
-    #     for param in params:
-    #         self.param_groups.append(param)
+    def load_state_dict(self, state_dict):
+        self.optimizer.load_state_dict(state_dict)

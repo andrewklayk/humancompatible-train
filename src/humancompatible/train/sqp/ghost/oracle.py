@@ -66,6 +66,7 @@ def evaluate_oracle_from_tensors(
         (p.new_zeros(m, p.numel()) if g is None else g.reshape(m, -1))
         for p, g in zip(params, grads)
     ], dim=1)
+    
     return grad_f, constraints.detach().cpu().numpy().astype(float), cgrad.detach().cpu().numpy().astype(float)
 
 
