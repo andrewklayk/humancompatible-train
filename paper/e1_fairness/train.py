@@ -107,7 +107,7 @@ def train(model, loader: torch.utils.data.DataLoader, datasets, primal, dual, ep
     history.append(res_dict)
     model.train()
 
-    for epoch in range(1, epochs):
+    for epoch in range(1, epochs+1):
         for batch in loader:
             primal.zero_grad()
 
