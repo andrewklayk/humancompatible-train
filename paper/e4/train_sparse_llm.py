@@ -341,11 +341,10 @@ def default_params(method="spbm"):
 
     elif method == "sqp":
         params["sqp"] = {      
-            "tau": 1.0,
+            "tau": 1.0/1e-3, # small values to enforce small update for objective and larger update for constraints
             "rho": 0.8,
             "lambda_": 0.5, # lambda closer to 1 enforces the constraint more strongly
-            "gamma_lr": 0.00005, # weights lr
-            "gamma_gates": 1.0, # gates lr
+            "gamma0": 0.9, # learning rate
             "beta": None,
             "solve_dual": True,
             "solve_relaxed": True,
@@ -399,17 +398,7 @@ def create_primal_dual_optimizer(model, params, sparse_layers_dict):
 
     if params['method'] == 'sqp':
         # create an sqp solver
-        params_ghost = {      
-                    "tau": params["sqp"]["tau"],
-                    "rho": params["sqp"]["rho"],
-                    "lambda_": params["sqp"]["lambda_"], # lambda closer to 1 enforces the constraint more strongly
-                    "gamma0": params["sqp"]["gamma_lr"], # weights lr
-                    "beta": None,
-                    "solve_dual": params["sqp"]["solve_dual"],
-                    "solve_relaxed": params["sqp"]["solve_relaxed"],
-                    "monte_carlo_sampling": False
-                }
-        ghost_config = GhostConfig(**params_ghost)
+        ghost_config = GhostConfig(**params["sqp"])
         optimizer_primal = GhostSQP(
             model,
             objective_fn=None,
@@ -531,11 +520,36 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                 # step the optimizer
                 primal_optimizer.step(loss=loss, constraints=constraints)
 
+                # compute the number of active constraints and print it 
+                if method != "unconstrained":
+                    active = get_expected_network_size(model)
+                log = {
+                    "samples": (epoch * len(train_dataloader) + step) * train_dataloader.batch_size,
+                    "updates": completed_steps,
+                    "loss/train": f"{loss.item():.4f}",
+                    "network_size": f"{100 * active / model_size_no_sparsity:.2f}%" if method != "unconstrained" else "100%",
+                    }
+                if method != "unconstrained":
+                    with torch.no_grad():
+                        constraints = compute_constraints(sparse_layers_dict, per_layer=params['per_layer']) - params['target_density']
+                    log["max constraint violation"] = f"{constraints.max().item():.3f}"
+                    log["params"] = f"{active:,.0f} ({100 * active / model_size_no_sparsity:.2f}%)"
+
+                # write the output
+                tqdm.write(" | ".join(f"{k}: {v}" for k, v in log.items()))
+                
+                if verbose:
+                    gb = 1e9
+                    tqdm.write(f"VRAM | allocated: {torch.cuda.memory_allocated() / gb:.2f} GB"
+                            f" | reserved: {torch.cuda.memory_reserved() / gb:.2f} GB"
+                            f" | peak: {torch.cuda.max_memory_allocated() / gb:.2f} GB"
+                            f" | total: {torch.cuda.get_device_properties(0).total_memory / gb:.2f} GB")
+
                 # sqp is too slow to run for 40k steps, so we break it here just to check the speed of sqp
-                now = time.perf_counter()
-                train_time = train_time + now - t0
-                print("Token throughput: ", 8*1024 / (train_time) / 1e3)
-                break 
+                # now = time.perf_counter()
+                # train_time = train_time + now - t0
+                # print("Token throughput: ", 8*1024 / (train_time) / 1e3)
+                # break 
 
             # update loop for constrained case
             elif method == "spbm" or method == "alm" or method == "nupi" or method == "iALM":

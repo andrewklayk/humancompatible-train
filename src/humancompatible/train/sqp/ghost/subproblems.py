@@ -148,7 +148,5 @@ def solve_subproblem(
             lb = -beta * np.ones(n)
             ub = beta * np.ones(n)
             d = _qp(Q, c, A, b, None, None, lb, ub, solver=qp_solver)
-
-    print('after solve subproblem')
         
     return d
