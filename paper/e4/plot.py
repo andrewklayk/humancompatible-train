@@ -63,6 +63,7 @@ def main():
 
     fig, axes, plt = _harness.figure(2, 2)
     tokens_per_second = {}
+    time_per_step_dict = {}
     for _, b in best.iterrows():
         style = _harness._load_plot_style().style_for(STYLE_KEY.get(b["method"], b["method"]))
         label = style["label"] + ("" if b["feasible"] else " (infeasible)")
@@ -99,6 +100,11 @@ def main():
         tokens_per_second[b["method"]] = tokens_per_second_m
         print("Tokens per second (M):", tokens_per_second)
 
+        # save time per step (seconds)
+        time_per_step = stats[("time_s", "mean")].max() / 40050
+        time_per_step_dict[b["method"]] = time_per_step
+        print("Time per step [s]:", time_per_step)
+
     axes[2].axhline(args.tol, color="0.6", lw=0.5, ls=(0, (1, 2)))   # feasibility threshold
     for ax in axes[2:]:
         if args.x == "tokens":
@@ -114,6 +120,7 @@ def main():
     # append relative speed 
     unconstrained_speed = tokens_per_second_df.loc[tokens_per_second_df['method'] == 'unconstrained', '1k_tokens_per_second'].values[0]
     tokens_per_second_df['relative_speed'] = tokens_per_second_df['1k_tokens_per_second'] / unconstrained_speed * 100.0
+    tokens_per_second_df['time_per_step_s'] = tokens_per_second_df['method'].map(time_per_step_dict)
 
     tokens_per_second_df.to_csv(f"../results/e4/tokens_per_second.csv", index=False)
 

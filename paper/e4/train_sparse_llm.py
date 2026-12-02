@@ -348,7 +348,8 @@ def default_params(method="spbm"):
             "beta": None,
             "solve_dual": True,
             "solve_relaxed": True,
-            "monte_carlo_sampling": False
+            "monte_carlo_sampling": False,
+            "qp_time_limit": 600,  # hard wall-clock limit [s] per subproblem incl. setup; on timeout the run exits with a stack dump. None = off
         }
             
     else:
@@ -546,10 +547,11 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                             f" | total: {torch.cuda.get_device_properties(0).total_memory / gb:.2f} GB")
 
                 # sqp is too slow to run for 40k steps, so we break it here just to check the speed of sqp
-                # now = time.perf_counter()
-                # train_time = train_time + now - t0
-                # print("Token throughput: ", 8*1024 / (train_time) / 1e3)
-                # break 
+                now = time.perf_counter()
+                train_time = train_time + now - t0
+                print("Token throughput: ", 8*1024 / (train_time) / 1e3)
+                print('Time per step: ', (train_time) / (step))
+                break 
 
             # update loop for constrained case
             elif method == "spbm" or method == "alm" or method == "nupi" or method == "iALM":

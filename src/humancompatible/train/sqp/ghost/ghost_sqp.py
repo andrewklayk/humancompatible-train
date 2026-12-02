@@ -43,6 +43,7 @@ class GhostConfig:
     gamma0: float = 0.9     # step-size scale; γ^ν = γ0 / ν^p  (γ0 < 1 ⇒ γ^1 < 1)
     gamma_power: float = 1.0  # decay exponent p; any p ∈ (0.5, 1] gives Σγ=∞, Σγ²<∞
     qp_solver: str = "osqp"
+    qp_time_limit: float | None = None  # hard wall-clock limit [s] per subproblem incl. setup; exits the process on timeout. None = no limit
     solve_dual: bool = True # whether to solve the primal or dual problem
     solve_relaxed: bool = True # whether to ignore the beta constraint in the subproblem (faster solution, but not equal to the proposed stochastic ghost method)
     monte_carlo_sampling: bool = False # whether to use monte carlo sampling or not (if false, uses base_batch samples) 
