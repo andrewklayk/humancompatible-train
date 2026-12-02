@@ -32,7 +32,19 @@ from .mlmc import direction
 
 @dataclass
 class GhostConfig:
-    """Hyperparameters for :class:`GhostSQP`."""
+    """Hyperparameters for :class:`GhostSQP`.
+
+    ``qp_time_limit`` is a hard wall-clock limit, in seconds, on each
+    direction-subproblem solve (:func:`.subproblems.solve_subproblem`),
+    including matrix assembly and factorization, which a solver's own time
+    limit does not cover. With MLMC each of the four solves per step is timed
+    separately. On timeout the process prints ``Timeout (h:mm:ss)!`` and the
+    stack of every thread to stderr, showing where the solve was stuck, and
+    exits with code 1. No exception is raised, so the training loop cannot
+    catch it. The limit uses :func:`faulthandler.dump_traceback_later`, which
+    allows one timer per process, so it replaces any timer the caller has
+    set. ``None`` disables it.
+    """
 
     alpha: float | None = None      # geometric level parameter p_α ∈ (0, 1)
     base_batch: int = 1     # level-0 sample count m0; level ℓ uses m0·2^ℓ samples
@@ -43,7 +55,7 @@ class GhostConfig:
     gamma0: float = 0.9     # step-size scale; γ^ν = γ0 / ν^p  (γ0 < 1 ⇒ γ^1 < 1)
     gamma_power: float = 1.0  # decay exponent p; any p ∈ (0.5, 1] gives Σγ=∞, Σγ²<∞
     qp_solver: str = "osqp"
-    qp_time_limit: float | None = None  # hard wall-clock limit [s] per subproblem incl. setup; exits the process on timeout. None = no limit
+    qp_time_limit: float | None = None  # hard wall-clock limit [s] per subproblem; exits the process on timeout (see class docstring)
     solve_dual: bool = True # whether to solve the primal or dual problem
     solve_relaxed: bool = True # whether to ignore the beta constraint in the subproblem (faster solution, but not equal to the proposed stochastic ghost method)
     monte_carlo_sampling: bool = False # whether to use monte carlo sampling or not (if false, uses base_batch samples) 
