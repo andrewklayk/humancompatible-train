@@ -1,0 +1,9 @@
+# @package _global_
+defaults:
+  - override /method: spbm
+
+hydra:
+  sweeper:
+    params:
+      method.primal_lr: choice(0.001, 0.005)
+      torch_seed: choice(0, 1, 2)
