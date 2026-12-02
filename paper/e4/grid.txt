@@ -6,20 +6,20 @@
 #--method unconstrained
 
 # spbm: penalty multiplier x gate lr
---method spbm --set moreau.mu=0 --set spbm.gamma=0.9  --set spbm.kappa=0.5 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method spbm --set moreau.mu=0 --set spbm.gamma=0.95 --set spbm.kappa=0.5 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method spbm --set moreau.mu=1.0 --set spbm.gamma=0.9  --set spbm.kappa=0.5 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method spbm --set moreau.mu=1.0 --set spbm.gamma=0.95 --set spbm.kappa=0.5 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+# --method spbm --set moreau.mu=0 --set spbm.gamma=0.9  --set spbm.kappa=0.5 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+# --method spbm --set moreau.mu=0 --set spbm.gamma=0.95 --set spbm.kappa=0.5 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method spbm --set moreau.mu=1.0 --set spbm.gamma=0.9  --set spbm.kappa=0.9 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method spbm --set moreau.mu=1.0 --set spbm.gamma=0.95 --set spbm.kappa=0.95 --set primal_lr_gates=1.0 --set primal_lr=0.00005
 
 #--method spbm --set moreau.mu=0 --set spbm.gamma=0.95 --set spbm.kappa=0.5 --set primal_lr_gates=3.0 --set primal_lr=0.00005
 #--method spbm --set moreau.mu=0 --set spbm.gamma=0.9  --set spbm.kappa=0.5 --set primal_lr_gates=3.0 --set primal_lr=0.00005
 #--method spbm --set moreau.mu=0 --set spbm.penalty_update=alm --set spbm.gamma=0.9 --set spbm.rho=2.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=3.0 --set primal_lr=0.00005
 #--method spbm --set moreau.mu=0 --set spbm.penalty_update=alm --set spbm.gamma=0.9 --set spbm.rho=10.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=3.0 --set primal_lr=0.00005
 
---method spbm --set moreau.mu=0 --set spbm.penalty_update=alm --set spbm.gamma=0.1 --set spbm.rho=2.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=3.0 --set primal_lr=0.00005
---method spbm --set moreau.mu=0 --set spbm.penalty_update=alm --set spbm.gamma=0.1 --set spbm.rho=10.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=3.0 --set primal_lr=0.00005
---method spbm --set moreau.mu=1.0 --set spbm.penalty_update=alm --set spbm.gamma=0.0 --set spbm.rho=2.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=3.0 --set primal_lr=0.00005
---method spbm --set moreau.mu=1.0 --set spbm.penalty_update=alm --set spbm.gamma=0.0 --set spbm.rho=10.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=3.0 --set primal_lr=0.00005
+--method spbm --set moreau.mu=0 --set spbm.penalty_update=alm --set spbm.gamma=0.1 --set spbm.rho=2.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method spbm --set moreau.mu=0 --set spbm.penalty_update=alm --set spbm.gamma=0.1 --set spbm.rho=10.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method spbm --set moreau.mu=1.0 --set spbm.penalty_update=alm --set spbm.gamma=0.0 --set spbm.rho=2.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method spbm --set moreau.mu=1.0 --set spbm.penalty_update=alm --set spbm.gamma=0.0 --set spbm.rho=10.0 --set spbm.penalty_range=[0.1,200.0] --set primal_lr_gates=1.0 --set primal_lr=0.00005
 
 
 # alm: dual lr x penalty
@@ -30,20 +30,16 @@
 
 
 # nuPI here
---method nupi  --set nupi.nu=0.99 --set nupi.ki=0.1 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method nupi  --set nupi.nu=0.99 --set nupi.ki=0.2 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method nupi  --set nupi.nu=0.99 --set nupi.ki=0.5 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method nupi  --set nupi.nu=0.99 --set nupi.ki=0.9 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method nupi  --set nupi.nu=0.9 --set nupi.ki=0.1 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method nupi  --set nupi.nu=0.9 --set nupi.ki=0.2 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method nupi  --set nupi.nu=0.9 --set nupi.ki=0.5 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method nupi  --set nupi.nu=0.9 --set nupi.ki=0.9 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.0 --set nupi.ki=0.01 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.0 --set nupi.ki=0.1 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+--method nupi  --set nupi.nu=0.0 --set nupi.ki=0.2 --set nupi.kp=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+
 
 # iALM 
---method iALM --set iALM.gamma=0.1 --set iALM.sigma=1.00 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method iALM --set iALM.gamma=0.01 --set iALM.sigma=1.00 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method iALM --set iALM.gamma=0.1 --set iALM.sigma=1.05 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
---method iALM --set iALM.gamma=0.01 --set iALM.sigma=1.05 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+# --method iALM --set iALM.gamma=0.1 --set iALM.sigma=1.00 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+# --method iALM --set iALM.gamma=0.01 --set iALM.sigma=1.00 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+# --method iALM --set iALM.gamma=0.1 --set iALM.sigma=1.05 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
+# --method iALM --set iALM.gamma=0.01 --set iALM.sigma=1.05 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
 
 # SQP here
---method sqp  --set sqp.gamma_gates=1.0 --set sqp.gamma_lr=0.00005 --set sqp.lambda_=0.8 --set batch_size=8 --set per_layer=False
+# --method sqp  --set sqp.gamma_gates=1.0 --set sqp.gamma_lr=0.00005 --set sqp.lambda_=0.8 --set batch_size=8 --set per_layer=False

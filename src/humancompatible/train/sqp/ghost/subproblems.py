@@ -59,7 +59,7 @@ def compute_kappa(
     bounds[0] = [0.0, np.inf]
 
     res = linprog(c_obj, A_ub=A_ub, b_ub=b_ub, bounds=bounds, method="highs")
-    term2 = lamb * (res.fun if res.success else rho)
+    term2 = lamb * res.fun
 
     return term1 + term2
 
@@ -94,15 +94,19 @@ def solve_subproblem(
     m, n = cgrad.shape
     d = None
 
-    print('before solve subproblem')
+    # create the primal problem
+    Q = tau * sparse.identity(n, format="csc")
+    c = grad_f
+    A = sparse.csc_matrix(cgrad)
+    b = kappa * np.ones(m) - cval
+
+    # normalize rows of A and b to avoid numerical issues - this does not change the feasible set in any way
+    row_norm = np.sqrt(np.asarray(A.multiply(A).sum(axis=1)).ravel())
+    row_norm[row_norm == 0] = 1.0          # zero rows: kappa makes b_i >= 0, so the row is vacuous
+    A = (sparse.diags(1.0 / row_norm) @ A).tocsc()
+    b = b / row_norm
 
     if solve_dual:  # solve the dual problem
-
-        # create the primal problem
-        Q = tau * sparse.identity(n, format="csc")
-        c = grad_f
-        A = sparse.csc_matrix(cgrad)
-        b = kappa * np.ones(m) - cval
 
         if solve_relaxed: # solve the dual problem with no beta constraints - relaxation
 
@@ -120,7 +124,6 @@ def solve_subproblem(
 
             # append the box constraints (beta)
             A = sparse.vstack([A, sparse.identity(n), -sparse.identity(n)], format="csc")
-            b = kappa * np.ones(m) - cval
             b = np.concatenate([b, beta * np.ones(n), beta * np.ones(n)])
 
             # create the dual problem

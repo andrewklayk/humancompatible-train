@@ -1,6 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=sparse_llm_train
-#SBATCH --error=./results/logs/sparse_llm_train_%A_%a.err
 #SBATCH --output=./results/logs/sparse_llm_train_%A_%a.out
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1

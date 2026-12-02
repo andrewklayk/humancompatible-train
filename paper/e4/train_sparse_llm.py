@@ -532,6 +532,7 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                 primal_optimizer.step(loss=loss, constraints=constraints)
 
                 # sqp is too slow to run for 40k steps, so we break it here just to check the speed of sqp
+                now = time.perf_counter()
                 train_time = train_time + now - t0
                 print("Token throughput: ", 8*1024 / (train_time) / 1e3)
                 break 
