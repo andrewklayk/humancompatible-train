@@ -39,4 +39,6 @@
 # --method iALM --set iALM.gamma=0.01 --set iALM.sigma=1.05 --set iALM.rho=1.0 --set primal_lr_gates=1.0 --set primal_lr=0.00005
 
 # SQP here - no need to benchmark - sqp cannot finish the training
-# --method sqp  --set sqp.gamma0=0.9 --set sqp.lambda_=0.8 --set batch_size=8 --set per_layer=False
+# --method sqp  --set sqp.solve_dual=True --set sqp.solve_relaxed=True --set sqp.gamma0=0.9 --set sqp.lambda_=0.8 --set batch_size=16 --set per_layer=False
+# --method sqp  --set sqp.solve_dual=False --set sqp.solve_relaxed=True  --set sqp.gamma0=0.9 --set sqp.lambda_=0.8 --set batch_size=16 --set per_layer=False
+# --method sqp --set sqp.solve_dual=False --set sqp.solve_relaxed=False --set sqp.beta=0.9  --set sqp.gamma0=0.9 --set sqp.lambda_=0.8 --set batch_size=16 --set per_layer=False # cannot be solved by osqp

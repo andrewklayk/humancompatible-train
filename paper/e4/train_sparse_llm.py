@@ -348,7 +348,8 @@ def default_params(method="spbm"):
             "beta": None,
             "solve_dual": True,
             "solve_relaxed": True,
-            "monte_carlo_sampling": False
+            "monte_carlo_sampling": False,
+            "qp_time_limit": 600,  # hard wall-clock limit [s] per subproblem incl. setup; on timeout the run exits with a stack dump. None = off
         }
             
     else:
@@ -520,36 +521,12 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                 # step the optimizer
                 primal_optimizer.step(loss=loss, constraints=constraints)
 
-                # compute the number of active constraints and print it 
-                if method != "unconstrained":
-                    active = get_expected_network_size(model)
-                log = {
-                    "samples": (epoch * len(train_dataloader) + step) * train_dataloader.batch_size,
-                    "updates": completed_steps,
-                    "loss/train": f"{loss.item():.4f}",
-                    "network_size": f"{100 * active / model_size_no_sparsity:.2f}%" if method != "unconstrained" else "100%",
-                    }
-                if method != "unconstrained":
-                    with torch.no_grad():
-                        constraints = compute_constraints(sparse_layers_dict, per_layer=params['per_layer']) - params['target_density']
-                    log["max constraint violation"] = f"{constraints.max().item():.3f}"
-                    log["params"] = f"{active:,.0f} ({100 * active / model_size_no_sparsity:.2f}%)"
-
-                # write the output
-                tqdm.write(" | ".join(f"{k}: {v}" for k, v in log.items()))
-                
-                if verbose:
-                    gb = 1e9
-                    tqdm.write(f"VRAM | allocated: {torch.cuda.memory_allocated() / gb:.2f} GB"
-                            f" | reserved: {torch.cuda.memory_reserved() / gb:.2f} GB"
-                            f" | peak: {torch.cuda.max_memory_allocated() / gb:.2f} GB"
-                            f" | total: {torch.cuda.get_device_properties(0).total_memory / gb:.2f} GB")
-
                 # sqp is too slow to run for 40k steps, so we break it here just to check the speed of sqp
-                # now = time.perf_counter()
-                # train_time = train_time + now - t0
-                # print("Token throughput: ", 8*1024 / (train_time) / 1e3)
-                # break 
+                now = time.perf_counter()
+                train_time = train_time + now - t0
+                print("Token throughput: ", 8*1024 / (train_time) / 1e3)
+                print('Time per step: ', (train_time) / (step))
+                break 
 
             # update loop for constrained case
             elif method == "spbm" or method == "alm" or method == "nupi" or method == "iALM":
