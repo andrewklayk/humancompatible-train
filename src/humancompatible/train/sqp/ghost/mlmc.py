@@ -25,6 +25,8 @@ Two details are essential for correctness:
   Assumption 2.2.
 """
 
+import faulthandler
+
 import numpy as np
 import torch
 from typing import Optional, Sequence, Dict, Callable
@@ -62,8 +64,16 @@ def direction(
 
         kappa = compute_kappa(cval, cgrad, cfg.lambda_, cfg.rho)
 
-        d = solve_subproblem(grad_f, cval, cgrad, kappa, cfg.beta, cfg.tau, cfg.qp_solver, 
-                            solve_dual=cfg.solve_dual, solve_relaxed=cfg.solve_relaxed)
+        # hard wall-clock limit on the subproblem, including the setup/factorization that OSQP's
+        # time_limit would not cover: a watchdog thread dumps the stack to stderr and exits the process
+        if cfg.qp_time_limit is not None:
+            faulthandler.dump_traceback_later(cfg.qp_time_limit, exit=True)
+        try:
+            d = solve_subproblem(grad_f, cval, cgrad, kappa, cfg.beta, cfg.tau, cfg.qp_solver,
+                                solve_dual=cfg.solve_dual, solve_relaxed=cfg.solve_relaxed)
+        finally:
+            if cfg.qp_time_limit is not None:
+                faulthandler.cancel_dump_traceback_later()
         return d, cval, kappa
 
     # if using monte carlo sampling - solve the subproblem 4x, see the paper for details
