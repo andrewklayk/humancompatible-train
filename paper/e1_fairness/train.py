@@ -1,4 +1,5 @@
 # general
+from math import prod
 from pathlib import Path
 
 import pandas as pd
@@ -42,18 +43,32 @@ def main(cfg: DictConfig):
     else:
         raise ValueError(f"Unknown sampling option: {cfg.data.sampling}")
 
+    # one constraint block per sensitive attribute, each with its own bound
+    sizes = cfg.data.get("group_sizes", [g_tr.shape[1]])
+    assert prod(sizes) == g_tr.shape[1], (sizes, g_tr.shape)
+    bounds = list(cfg.bound) if OmegaConf.is_list(cfg.bound) else [cfg.bound] * len(sizes)
+    c_bound = torch.cat([torch.full((k,), b) for k, b in zip(sizes, bounds)])
+
+    def fairness(pred, sens):
+        # groups are crossed one-hots in itertools.product order; sum out the other attributes
+        s = sens.reshape(-1, *sizes)
+        return torch.cat([
+            demographic_parity(pred, s.movedim(i + 1, -1).reshape(len(sens), -1, k).sum(1),
+                               mode="overall", absolute=False, ratio=True)
+            for i, k in enumerate(sizes)
+        ])
+
     # model
     torch.manual_seed(cfg.torch_seed)
     model = FairnessClassifier(
-        fairness_constraint=lambda pred, sens: demographic_parity(
-            pred, sens, mode="overall", absolute=False, ratio=True),
+        fairness_constraint=fairness,
         input_dim=f_tr.shape[1],
         hidden_dim=32,
         output_dim=1
     )
 
     # dual optimizer
-    dual_opt = instantiate(cfg.method.dual, m = g_tr.shape[1])
+    dual_opt = instantiate(cfg.method.dual, m = len(c_bound))
 
     #### run ####
     history_df = train(
@@ -63,7 +78,7 @@ def main(cfg: DictConfig):
         primal=torch.optim.Adam(model.parameters(), lr=cfg.method.primal_lr),
         dual=dual_opt,
         epochs=cfg.epochs,
-        c_bound=cfg.bound
+        c_bound=c_bound
     )
 
     # one column per config value (e.g. method.dual.lr), repeated on every epoch row
@@ -78,7 +93,7 @@ def eval_model(model, dataset):
     loss = bce(preds, labels)
     return loss, constraint
 
-def full_eval_dict(model, datasets, epoch):
+def full_eval_dict(model, datasets, epoch, c_bound):
     with torch.no_grad():
         train_loss, train_constraint = eval_model(model, datasets["train"])
         val_loss, val_constraint = eval_model(model, datasets["val"])
@@ -93,6 +108,9 @@ def full_eval_dict(model, datasets, epoch):
         "train_loss": train_loss.item(),
         "val_loss": val_loss.item(),
         "test_loss": test_loss.item(),
+        # bounds differ per constraint, so log the violation here
+        **{f"{s}_viol": (c - c_bound).max().item() for s, c in
+           [("train", train_constraint), ("val", val_constraint), ("test", test_constraint)]},
     })
     return res_dict
 
@@ -103,7 +121,7 @@ def train(model, loader: torch.utils.data.DataLoader, datasets, primal, dual, ep
 
     # evaluate on validation set
     model.eval()
-    res_dict = full_eval_dict(model, datasets, 0)
+    res_dict = full_eval_dict(model, datasets, 0, c_bound)
     history.append(res_dict)
     model.train()
 
@@ -123,7 +141,7 @@ def train(model, loader: torch.utils.data.DataLoader, datasets, primal, dual, ep
 
         # evaluate on validation set
         model.eval()
-        res_dict = full_eval_dict(model, datasets, epoch)
+        res_dict = full_eval_dict(model, datasets, epoch, c_bound)
         history.append(res_dict)
         model.train()
 

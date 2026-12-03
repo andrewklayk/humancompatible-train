@@ -1,0 +1,9 @@
+# one fairness constraint per attribute; run with a bound per attribute, e.g.
+#   python train.py data=income_2attr bound=[0.1,0.2]
+defaults:
+  - income
+  - _self_
+
+name: income_2attr
+sens_attrs: ["SEX", "MAR"]
+group_sizes: [2, 5]        # groups per attribute, same order as sens_attrs
