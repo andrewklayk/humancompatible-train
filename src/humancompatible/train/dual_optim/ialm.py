@@ -14,7 +14,6 @@ class iALM(DualOptimizer):
     def __init__(
         self,
         m: int = None,
-        rho: float = 1.0,
         sigma: float = 1.0,
         gamma: float = 1.0,
         init_duals: float | Tensor = None,
@@ -29,10 +28,9 @@ class iALM(DualOptimizer):
         name: Optional[str] = None,
     ) -> None:
 
-        self.penalty = penalty
         params, settings = self._make_group(
             m,
-            rho,
+            penalty,
             sigma,
             gamma,
             momentum,
@@ -46,11 +44,11 @@ class iALM(DualOptimizer):
             settings["name"] = name
         super().__init__(
             [{"params": params, **settings}],
-            # rho/sigma/gamma are tensors in the group, which _scalar_defaults
+            # penalty/sigma/gamma are tensors in the group, which _scalar_defaults
             # drops, so later groups inherit them from these floats instead.
             {
                 **self._scalar_defaults(settings),
-                "rho": rho,
+                "penalty": penalty,
                 "sigma": sigma,
                 "gamma": gamma,
             },
@@ -61,7 +59,7 @@ class iALM(DualOptimizer):
     def _make_group(
         cls,
         m: int = None,
-        rho: float = None,
+        penalty: float = None,
         sigma: float = None,
         gamma: float = None,
         momentum: float = None,
@@ -81,9 +79,9 @@ class iALM(DualOptimizer):
         duals, settings = cls._base_group(m, init_duals, dual_range, is_ineq, device)
         settings.update(
             {
-                # rho is advanced in place by the sigma schedule, so it is a
+                # penalty is advanced in place by the sigma schedule, so it is a
                 # tensor rather than a plain float.
-                "rho": Parameter(torch.tensor(rho), requires_grad=False),
+                "penalty": Parameter(torch.tensor(penalty), requires_grad=False),
                 "sigma": Parameter(torch.tensor(sigma), requires_grad=False),
                 "gamma": Parameter(torch.tensor(gamma), requires_grad=False),
                 "momentum": momentum,
@@ -98,12 +96,12 @@ class iALM(DualOptimizer):
     def add_constraint_group(
         self,
         m: int = None,
-        rho: float = None,
         sigma: float = None,
         gamma: float = None,
+        init_duals: Tensor = None,
+        penalty: float = None,
         momentum: float = None,
         dampening: Optional[float] = None,
-        init_duals: Tensor = None,
         dual_range: tuple[float, float] = None,
         is_ineq: bool = None,
         device=None,
@@ -115,9 +113,9 @@ class iALM(DualOptimizer):
 
         :param m: Size of group (number of dual variables to add)
         :type m: int
-        :param rho: Dual variable update rate
-        :type rho: float
-        :param sigma: Multiplier for increasing `rho`
+        :param penalty: Dual variable update rate
+        :type penalty: float
+        :param sigma: Multiplier for increasing `penalty`
         :type sigma: float
         :param gamma: Dual update parameter
         :type gamma: float
@@ -138,7 +136,7 @@ class iALM(DualOptimizer):
             Parameters here will default to values set when initializing the dual optimizer.
         """
         d = self.defaults
-        rho = d["rho"] if rho is None else rho
+        penalty = d["penalty"] if penalty is None else penalty
         sigma = d["sigma"] if sigma is None else sigma
         gamma = d["gamma"] if gamma is None else gamma
         # Resolved together: _make_group defaults dampening to momentum, which
@@ -156,7 +154,7 @@ class iALM(DualOptimizer):
 
         params, settings = self._make_group(
             m,
-            rho,
+            penalty,
             sigma,
             gamma,
             momentum,
@@ -178,12 +176,19 @@ class iALM(DualOptimizer):
         momentum = group.get("momentum", 0.0)
         buffer = group.get("momentum_buffer")
 
+        if group.get("is_ineq"):
+            # c + s* for the slack s >= 0 minimised out of the AL in closed form.
+            duals = group["params"][0]
+            c = (torch.clamp(duals + group["penalty"] * c, min=0.0) - duals) / group[
+                "penalty"
+            ]
+
         if momentum > 0:
             _update_c_buffers(c, momentum, group.get("dampening", 0.0), buffer)
 
         _update_duals(
             group["params"][0],
-            group.get("rho"),
+            group.get("penalty"),
             group.get("gamma"),
             buffer if momentum > 0 else c,
         )
@@ -191,24 +196,23 @@ class iALM(DualOptimizer):
     def _add_constraint_contributions(
         self, lagrangian: Tensor, group: dict[str, Any], snapshot: Any, c: Tensor
     ) -> None:
-        # The quadratic term uses this group's current rho, i.e. the value
-        # before _end_of_step applies the sigma schedule, and acts on the
-        # violation only for inequality groups (see _penalty_constraints).
-        lagrangian.add_(snapshot @ c)
-        c_pen = c.clamp(min=0.0) if group.get("is_ineq") else c
-        lagrangian.add_(0.5 * group.get("rho") * torch.dot(c_pen, c_pen))
+        # On updating steps the penalty has already been advanced by _post_update.
+        rho = group["penalty"]
+        if group.get("is_ineq"):
+            # HPR term = AL with the slack minimised out; value and gradient exact.
+            with torch.no_grad():
+                lam_star = torch.clamp(snapshot + rho * c, min=0.0)
+                step = lam_star - snapshot
+            lagrangian.add_(lam_star @ c)
+            lagrangian.sub_(step.dot(step) / (2 * rho))
+        else:
+            lagrangian.add_(snapshot @ c)
+            lagrangian.add_(0.5 * rho * torch.dot(c, c))
 
-    def _end_of_step(self) -> None:
-        # Advanced once per step, after every group's surrogate term has been
-        # accumulated with the pre-update rho.
-        for group in self.param_groups:
-            group["rho"].mul_(group["sigma"])
-
-    def _extra_state(self) -> dict[str, Any]:
-        return {"penalty": self.penalty}
-
-    def _load_extra_state(self, state: dict[str, Any]) -> None:
-        self.penalty = state["penalty"]
+    def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
+        # Advance after the dual step (which uses beta_k) and before the surrogate
+        # is built, so the surrogate pairs lambda_{k+1} with beta_{k+1}.
+        group["penalty"].mul_(group["sigma"])
 
 
 def _update_c_buffers(
@@ -222,12 +226,12 @@ def _update_c_buffers(
 
 def _update_duals(
     duals: Tensor,
-    rho: float,
+    penalty: float,
     gamma: float,
     buffer: Tensor,
 ) -> None:
 
-    update_mult = torch.min(rho, gamma / torch.linalg.norm(buffer))
+    update_mult = torch.min(penalty, gamma / torch.linalg.norm(buffer))
     duals.add_(buffer, alpha=update_mult)
 
 
@@ -239,32 +243,40 @@ iALM.__doc__ = (
 
     .. math::
 
-        \pmb{\lambda}_{t+1} & \leftarrow \pmb{\lambda}_t + \min\left\{ \rho_k, \frac{\gamma_k}{\|\mathbf{c}_t(\theta_t)\|} \right\} \mathbf{c}_t(\theta_{t})
+        \pmb{\lambda}_{t+1} & \leftarrow \pmb{\lambda}_t + \min\left\{ \rho_t, \frac{\gamma}{\|\mathbf{c}_t(\theta_t)\|} \right\} \mathbf{c}_t(\theta_{t})
 
-        \mathcal{L}_{t+1} & \leftarrow f_t(\theta_{t}) + \pmb{\lambda}_{t+1}^T \mathbf{c}_t(\theta_{t}) + \frac{\rho_k}{2} \| \mathbf{c}_t(\theta_{t}) \|^2_2
+        \rho_{t+1} & \leftarrow \sigma \rho_t
 
-    After each update, every group's :math:`\rho` is multiplied by its
-    :math:`\sigma`, giving the geometric penalty schedule of the inexact ALM.
+        \mathcal{L}_{t+1} & \leftarrow f_t(\theta_{t}) + \pmb{\lambda}_{t+1}^T \mathbf{c}_t(\theta_{t}) + \frac{\rho_{t+1}}{2} \| \mathbf{c}_t(\theta_{t}) \|^2_2
 
-    For constraint groups registered with ``is_ineq=True`` the quadratic term acts
-    on the violation, :math:`\frac{\rho_k}{2} \| [\mathbf{c}_t(\theta_t)]_+ \|^2_2`,
-    since penalising the raw value of an inequality constraint would also penalise
-    being strictly feasible. The linear term and the dual update always use the raw
-    values. Note that :math:`\rho` is simultaneously the quadratic coefficient and
-    the dual step size, so unlike :class:`~.alm.ALM` this method cannot be reduced
-    to a pure Lagrangian by setting its penalty to zero.
+    Each group's :math:`\rho` is multiplied by its :math:`\sigma` right after its
+    dual step and before the surrogate is built, giving the geometric penalty
+    schedule of the inexact ALM with the multiplier and penalty paired as in
+    Algorithm 1.
+
+    For constraint groups registered with ``is_ineq=True`` the slack reformulation
+    :math:`\mathbf{c}(\theta) + \mathbf{s} = 0,\ \mathbf{s} \ge 0` of the paper is
+    used with the slack minimised out in closed form, i.e. :math:`\mathbf{c}` is
+    replaced by :math:`\tilde{\mathbf{c}} = \max(\mathbf{c}, -\pmb{\lambda}/\rho)`
+    in both the dual step (with :math:`\pmb{\lambda}_t, \rho_t`) and the surrogate
+    (with :math:`\pmb{\lambda}_{t+1}, \rho_{t+1}`). The surrogate term becomes the HPR
+    form :math:`\frac{1}{2\rho}(\|[\pmb{\lambda} + \rho \mathbf{c}]_+\|^2_2 - \|\pmb{\lambda}\|^2_2)`,
+    and since the step size never exceeds :math:`\rho_t` the duals stay non-negative
+    without projection. With stochastic constraints :math:`\tilde{\mathbf{c}}` is a
+    nonlinear function of the estimate, which biases the duals upward (Jensen).
+    Note that :math:`\rho` is simultaneously the quadratic coefficient and the dual
+    step size, so unlike :class:`~.alm.ALM` this method cannot be reduced to a pure
+    Lagrangian by setting its penalty to zero.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
-    :param rho: Dual variable update rate; also the coefficient of the quadratic penalty term.
-    :type rho: float
-    :param sigma: Multiplier for increasing`rho`.
+    :param sigma: Multiplier for increasing `penalty`.
     :type sigma: float
     :param gamma: Dual update parameter.
     :type gamma: float
     :param init_duals: Initial values for the new dual variables. Defaults to 0 for all.
     :type init_duals: float | Tensor
-    :param penalty: Accepted for API stability and stored in the state dict, but **not used**: the quadratic term is scaled by the per-group `rho`.
+    :param penalty: Dual variable update rate; also the coefficient of the quadratic penalty term.
     :type penalty: float
     :param dual_range: Safeguarding range for dual variables; they will be`clamp`-ed to this range.
     :type dual_range: Tuple[float, float]
