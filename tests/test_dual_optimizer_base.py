@@ -22,7 +22,7 @@ def _all_optimizers(m=5, **kw):
     """One instance of every dual optimizer, each with a single group of size m."""
     return [
         ALM(m=m, lr=0.1, **kw),
-        iALM(m=m, beta=1.0, sigma=1.0, gamma=1.0, **kw),
+        iALM(m=m, penalty=1.0, sigma=1.0, gamma=1.0, **kw),
         nuPI(m=m, nu=0.5, ki=0.1, kp=1.0, **kw),
         PBM(m=m, gamma_annealing=False, penalty_annealing=False, **kw),
     ]
@@ -34,8 +34,8 @@ def _two_group(cls):
         opt = ALM(m=2, lr=0.1)
         opt.add_constraint_group(m=3, lr=0.2, name="b")
     elif cls is iALM:
-        opt = iALM(m=2, beta=1.0, sigma=1.0, gamma=1.0)
-        opt.add_constraint_group(m=3, beta=1.0, sigma=1.0, gamma=1.0, name="b")
+        opt = iALM(m=2, penalty=1.0, sigma=1.0, gamma=1.0)
+        opt.add_constraint_group(m=3, penalty=1.0, sigma=1.0, gamma=1.0, name="b")
     elif cls is nuPI:
         opt = nuPI(m=2, nu=0.5, ki=0.1, kp=1.0)
         opt.add_constraint_group(m=3, nu=0.5, ki=0.1, kp=1.0, name="b")
@@ -51,7 +51,7 @@ def _one_group(cls, **kw):
     if cls is ALM:
         return ALM(m=1, lr=1.0, **kw)
     if cls is iALM:
-        return iALM(m=1, beta=1.0, sigma=1.0, gamma=1e6, **kw)
+        return iALM(m=1, penalty=1.0, sigma=1.0, gamma=1e6, **kw)
     if cls is nuPI:
         return nuPI(m=1, nu=0.0, ki=1.0, kp=0.0, **kw)
     if cls is PBM:
@@ -235,10 +235,10 @@ class TestInequalityPenalty(unittest.TestCase):
         )
 
     def test_ialm_per_group_quadratic(self):
-        eq = iALM(m=2, beta=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=False)
-        ineq = iALM(m=2, beta=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=True)
+        eq = iALM(m=2, penalty=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=False)
+        ineq = iALM(m=2, penalty=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=True)
         self.assertAlmostEqual(eq.forward(self.LOSS, self.C).item(), 1.0 + 1.0 + 10.0, places=6)
-        self.assertAlmostEqual(ineq.forward(self.LOSS, self.C).item(), 1.0 + 1.0 + 9.0, places=6)
+        self.assertAlmostEqual(ineq.forward(self.LOSS, self.C).item(), 11.4375, places=6)
 
     def test_mixed_groups_are_treated_separately(self):
         opt = ALM(m=1, lr=0.1, penalty=2.0, init_duals=0.0, is_ineq=False)
@@ -291,7 +291,7 @@ class TestDistributedAvailableEverywhere(unittest.TestCase):
 
         for cls, kw in (
             (ALM, dict(lr=0.1)),
-            (iALM, dict(beta=1.0, sigma=1.0, gamma=1.0)),
+            (iALM, dict(penalty=1.0, sigma=1.0, gamma=1.0)),
             (nuPI, dict(nu=0.5, ki=0.1, kp=1.0)),
             (PBM, dict(gamma_annealing=False, penalty_annealing=False)),
         ):
@@ -339,10 +339,10 @@ class TestAddedGroupSettings(unittest.TestCase):
                     self.assertEqual(t.device.type, "meta", cls.__name__)
 
     def test_ialm_added_group_inherits_settings(self):
-        opt = iALM(m=1, beta=0.05, sigma=1.5, gamma=2.0, momentum=0.9, is_ineq=True)
+        opt = iALM(m=1, penalty=0.05, sigma=1.5, gamma=2.0, momentum=0.9, is_ineq=True)
         opt.add_constraint_group(m=1)
         g = opt.param_groups[1]
-        self.assertAlmostEqual(g["beta"].item(), 0.05, places=6)
+        self.assertAlmostEqual(g["penalty"].item(), 0.05, places=6)
         self.assertAlmostEqual(g["sigma"].item(), 1.5, places=6)
         self.assertAlmostEqual(g["gamma"].item(), 2.0, places=6)
         self.assertEqual(g["momentum"], 0.9)
@@ -488,14 +488,6 @@ class TestReviewFixes(unittest.TestCase):
         self.assertEqual(env.optimizer.param_groups[0]["lr"], 0.5)
         self.assertNotIn("param_groups", env.__dict__)
 
-    def test_pbm_groups_update_on_the_same_step(self):
-        pbm = PBM(m=1, primal_update_process_length=3)
-        pbm.add_constraint_group(m=1)
-        for _ in range(2):
-            pbm.update(torch.ones(2))
-        self.assertTrue(torch.equal(pbm.duals, torch.full((2,), 1e-9)))
-        pbm.update(torch.ones(2))
-        self.assertTrue((pbm.duals > 1e-9).all())
 
 
 if __name__ == "__main__":

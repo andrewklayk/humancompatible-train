@@ -176,6 +176,13 @@ class iALM(DualOptimizer):
         momentum = group.get("momentum", 0.0)
         buffer = group.get("momentum_buffer")
 
+        if group.get("is_ineq"):
+            # c + s* for the slack s >= 0 minimised out of the AL in closed form.
+            duals = group["params"][0]
+            c = (torch.clamp(duals + group["penalty"] * c, min=0.0) - duals) / group[
+                "penalty"
+            ]
+
         if momentum > 0:
             _update_c_buffers(c, momentum, group.get("dampening", 0.0), buffer)
 
@@ -189,12 +196,18 @@ class iALM(DualOptimizer):
     def _add_constraint_contributions(
         self, lagrangian: Tensor, group: dict[str, Any], snapshot: Any, c: Tensor
     ) -> None:
-        # On updating steps the penalty has already been advanced by
-        # _post_update; the quadratic term acts on the violation only for
-        # inequality groups (see _penalty_constraints).
-        lagrangian.add_(snapshot @ c)
-        c_pen = c.clamp(min=0.0) if group.get("is_ineq") else c
-        lagrangian.add_(0.5 * group.get("penalty") * torch.dot(c_pen, c_pen))
+        # On updating steps the penalty has already been advanced by _post_update.
+        rho = group["penalty"]
+        if group.get("is_ineq"):
+            # HPR term = AL with the slack minimised out; value and gradient exact.
+            with torch.no_grad():
+                lam_star = torch.clamp(snapshot + rho * c, min=0.0)
+                step = lam_star - snapshot
+            lagrangian.add_(lam_star @ c)
+            lagrangian.sub_(step.dot(step) / (2 * rho))
+        else:
+            lagrangian.add_(snapshot @ c)
+            lagrangian.add_(0.5 * rho * torch.dot(c, c))
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
         # Advance after the dual step (which uses beta_k) and before the surrogate
@@ -241,25 +254,29 @@ iALM.__doc__ = (
     schedule of the inexact ALM with the multiplier and penalty paired as in
     Algorithm 1.
 
-    For constraint groups registered with ``is_ineq=True`` the quadratic term acts
-    on the violation, :math:`\frac{\rho_{t+1}}{2} \| [\mathbf{c}_t(\theta_t)]_+ \|^2_2`,
-    since penalising the raw value of an inequality constraint would also penalise
-    being strictly feasible. The linear term and the dual update always use the raw
-    values. Note that :math:`\rho` is simultaneously the quadratic coefficient and
-    the dual step size, so unlike :class:`~.alm.ALM` this method cannot be reduced
-    to a pure Lagrangian by setting its penalty to zero.
+    For constraint groups registered with ``is_ineq=True`` the slack reformulation
+    :math:`\mathbf{c}(\theta) + \mathbf{s} = 0,\ \mathbf{s} \ge 0` of the paper is
+    used with the slack minimised out in closed form, i.e. :math:`\mathbf{c}` is
+    replaced by :math:`\tilde{\mathbf{c}} = \max(\mathbf{c}, -\pmb{\lambda}/\rho)`
+    in both the dual step (with :math:`\pmb{\lambda}_t, \rho_t`) and the surrogate
+    (with :math:`\pmb{\lambda}_{t+1}, \rho_{t+1}`). The surrogate term becomes the HPR
+    form :math:`\frac{1}{2\rho}(\|[\pmb{\lambda} + \rho \mathbf{c}]_+\|^2_2 - \|\pmb{\lambda}\|^2_2)`,
+    and since the step size never exceeds :math:`\rho_t` the duals stay non-negative
+    without projection. With stochastic constraints :math:`\tilde{\mathbf{c}}` is a
+    nonlinear function of the estimate, which biases the duals upward (Jensen).
+    Note that :math:`\rho` is simultaneously the quadratic coefficient and the dual
+    step size, so unlike :class:`~.alm.ALM` this method cannot be reduced to a pure
+    Lagrangian by setting its penalty to zero.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
-    :param rho: Dual variable update rate; also the coefficient of the quadratic penalty term.
-    :type rho: float
-    :param sigma: Multiplier for increasing`rho`.
+    :param sigma: Multiplier for increasing `penalty`.
     :type sigma: float
     :param gamma: Dual update parameter.
     :type gamma: float
     :param init_duals: Initial values for the new dual variables. Defaults to 0 for all.
     :type init_duals: float | Tensor
-    :param penalty: Accepted for API stability and stored in the state dict, but **not used**: the quadratic term is scaled by the per-group `rho`.
+    :param penalty: Dual variable update rate; also the coefficient of the quadratic penalty term.
     :type penalty: float
     :param dual_range: Safeguarding range for dual variables; they will be`clamp`-ed to this range.
     :type dual_range: Tuple[float, float]
