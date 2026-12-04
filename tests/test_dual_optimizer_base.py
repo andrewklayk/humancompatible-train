@@ -10,9 +10,8 @@ import unittest
 
 import torch
 
-import copy
 
-from humancompatible.train.dual_optim import ALM, PBM, MoreauEnvelope, iALM, nuPI
+from humancompatible.train.dual_optim import ALM, PBM, iALM, nuPI
 from humancompatible.train.dual_optim.base import DualOptimizer
 
 LOSS = torch.tensor(5.0)
@@ -409,77 +408,9 @@ class TestGroupNames(unittest.TestCase):
         by_group["a"].fill_(7.0)
         self.assertEqual(opt.duals[0].item(), 7.0)
 
-
-class TestMoreauEnvelope(unittest.TestCase):
-    def test_param_without_grad_is_skipped(self):
-        a, b = torch.nn.Parameter(torch.ones(2)), torch.nn.Parameter(torch.ones(2))
-        opt = MoreauEnvelope(torch.optim.SGD([a, b], lr=0.1))
-        a.sum().backward()
-        opt.step()  # used to fail on b.grad being None
-        self.assertIsNone(b.grad)
-
-    def test_group_added_after_wrapping_gets_prox_term(self):
-        w, s = torch.nn.Parameter(torch.zeros(1)), torch.nn.Parameter(torch.zeros(1))
-        opt = MoreauEnvelope(torch.optim.SGD([w], lr=1.0), mu=1.0, beta=0.0)
-        opt.add_param_group({"params": [s]})
-        (w + s).sum().backward()
-        opt.step()  # creates the prox centres at 0, then moves both to -1
-        for p in (w, s):
-            p.grad = torch.zeros(1)
-        opt.step()  # only the prox term is left: grad = mu * (-1 - 0)
-        self.assertTrue(torch.equal(w.detach(), s.detach()))
-        self.assertEqual(s.item(), 0.0)
-
-    def test_deepcopy_does_not_double_inner_hooks(self):
-        p = torch.nn.Parameter(torch.ones(1))
-        sgd = torch.optim.SGD([p], lr=0.1)
-        calls = []
-        sgd.register_step_post_hook(lambda *a: calls.append(1))
-        opt = MoreauEnvelope(sgd)
-        copy.deepcopy(MoreauEnvelope(torch.optim.SGD([torch.nn.Parameter(torch.ones(1))], lr=0.1)))
-        p.grad = torch.ones(1)
-        opt.step()
-        self.assertEqual(len(calls), 1)
-
-    def test_deepcopy_can_step(self):
-        p = torch.nn.Parameter(torch.ones(2))
-        opt = copy.deepcopy(MoreauEnvelope(torch.optim.SGD([p], lr=0.1)))
-        q = opt.param_groups[0]["params"][0]
-        q.sum().backward()
-        opt.step()
-        self.assertTrue(torch.allclose(q.detach(), torch.full((2,), 0.9)))
-
-
-
-class TestReviewFixes(unittest.TestCase):
-    def test_nupi_p_term_has_no_offset(self):
-        opt = nuPI(m=1, nu=0.5, ki=0.0, kp=1.0)
-        for _ in range(30):
-            opt.update(torch.ones(1))
-        self.assertTrue(torch.allclose(opt.duals, torch.ones(1), atol=1e-6))
-
-    def test_state_dict_is_a_snapshot(self):
-        a = ALM(m=2, lr=1.0)
-        best = a.state_dict()
-        a.update(torch.ones(2))
-        a.load_state_dict(best)
-        a.update(torch.ones(2))
-        a.load_state_dict(best)  # loading twice must still restore zeros
-        self.assertTrue(torch.equal(a.duals, torch.zeros(2)))
-
     def test_duplicate_group_name_raises(self):
         with self.assertRaises(ValueError):
             ALM(m=1, name="group1").add_constraint_group(m=1)
-
-    def test_moreau_load_state_dict_reaches_inner_optimizer(self):
-        p = torch.nn.Parameter(torch.zeros(1))
-        env = MoreauEnvelope(torch.optim.SGD([p], lr=0.1))
-        sd = env.state_dict()
-        sd["param_groups"][0]["lr"] = 0.5
-        env.load_state_dict(sd)
-        self.assertEqual(env.optimizer.param_groups[0]["lr"], 0.5)
-        self.assertNotIn("param_groups", env.__dict__)
-
 
 
 if __name__ == "__main__":

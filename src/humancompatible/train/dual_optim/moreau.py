@@ -32,13 +32,10 @@ class MoreauEnvelope(Optimizer):
         mu: float = 2.0,
         beta: float = 0.5,
         primal_update_process_length: int = 1,
-        blacklist: list[int]
-        | None = None,  # list of indices of 'params' to not apply Moreau smoothing to
+        blacklist: list[int] | None = None,
     ) -> None:
         if mu < 0:
-            raise ValueError(
-                f"The smoothing parameter`mu`must be non-negative, got {mu}."
-            )
+            raise ValueError(f"The smoothing parameter `mu` must be non-negative, got {mu}.")
         self.optimizer = optimizer
         self.mu, self.beta = mu, beta
         self.primal_update_process_length = primal_update_process_length
@@ -47,29 +44,20 @@ class MoreauEnvelope(Optimizer):
         self.blacklist = blacklist or []
 
     def step(self) -> None:
+        update_z = self.iter + 1 == self.primal_update_process_length
         with torch.no_grad():
-            # add smoothing term gradient to the gradient w.r.t. primal params, and update smoothing params before optimizer step
             for i, param_group in enumerate(self.optimizer.param_groups):
-                if (
-                    i in self.blacklist
-                ):  # if blacklisted - do not apply Moreau smoothing
+                if i in self.blacklist:
                     continue
-
                 for param in param_group["params"]:
                     if param.grad is None:
                         continue
                     if param not in self._z:
-                        self._z[param] = param.detach().clone()
-                    smoothing_buffer = self._z[param]
-                    param.grad.add_(param, alpha=self.mu).add_(
-                        smoothing_buffer, alpha=-self.mu
-                    )
-
-                    # update only after n inner iterations
-                    if self.iter + 1 == self.primal_update_process_length:
-                        smoothing_buffer.add_(smoothing_buffer, alpha=-self.beta).add_(
-                            param, alpha=self.beta
-                        )
+                        self._z[param] = param.clone()
+                    z = self._z[param]
+                    param.grad.add_(param, alpha=self.mu).add_(z, alpha=-self.mu)
+                    if update_z:
+                        z.lerp_(param, self.beta)
 
         self.optimizer.step()
         self.iter = (self.iter + 1) % self.primal_update_process_length
@@ -99,3 +87,50 @@ class MoreauEnvelope(Optimizer):
 
     def load_state_dict(self, state_dict):
         self.optimizer.load_state_dict(state_dict)
+
+
+class MoreauHook:
+    r"""
+    Moreau-envelope smoothing as a step pre-hook on a PyTorch `Optimizer`; same maths
+    and parameters as :class:`MoreauEnvelope`, but the wrapped optimizer stays the one
+    you call ``step()`` on, so LR schedulers, ``state_dict`` and pickling need no
+    special handling. Call ``self.handle.remove()`` to switch the smoothing off.
+
+    shortcut: prox centres ``_z`` are not checkpointed (as in :class:`MoreauEnvelope`);
+    add a ``state_dict`` here if resuming must restore them.
+    """
+
+    def __init__(
+        self,
+        optimizer: torch.optim.Optimizer,
+        *,
+        mu: float = 2.0,
+        beta: float = 0.5,
+        primal_update_process_length: int = 1,
+        blacklist: list[int] | None = None,
+    ) -> None:
+        if mu < 0:
+            raise ValueError(f"The smoothing parameter `mu` must be non-negative, got {mu}.")
+        self.mu, self.beta = mu, beta
+        self.primal_update_process_length = primal_update_process_length
+        self.iter = 0
+        self._z = {}
+        self.blacklist = blacklist or []
+        self.handle = optimizer.register_step_pre_hook(self._pre_step)
+
+    @torch.no_grad()
+    def _pre_step(self, optimizer, args, kwargs) -> None:
+        update_z = self.iter + 1 == self.primal_update_process_length
+        for i, param_group in enumerate(optimizer.param_groups):
+            if i in self.blacklist:
+                continue
+            for param in param_group["params"]:
+                if param.grad is None:
+                    continue
+                if param not in self._z:
+                    self._z[param] = param.clone()
+                z = self._z[param]
+                param.grad.add_(param, alpha=self.mu).add_(z, alpha=-self.mu)
+                if update_z:
+                    z.lerp_(param, self.beta)
+        self.iter = (self.iter + 1) % self.primal_update_process_length
