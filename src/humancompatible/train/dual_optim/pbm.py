@@ -34,8 +34,8 @@ class PBM(DualOptimizer):
         primal_update_process_length=1,  # length of the primal update process - if =1, is the original algorithm,
         gamma_annealing=False,
         penalty_annealing=False,
-        epoch_length = None, # set this if gamma_annealing=True,
-        rho = None, # only should be set if penalty_update == 'alm'; is equal to the penalty multiplier of the ALM; by default rho = 2.0
+        epoch_length=None,  # set this if gamma_annealing=True,
+        rho=None,  # only should be set if penalty_update == 'alm'; is equal to the penalty multiplier of the ALM; by default rho = 2.0
         process_group: Optional[dist.ProcessGroup] = None,
         name: Optional[str] = None,
     ) -> None:
@@ -52,39 +52,44 @@ class PBM(DualOptimizer):
         self.gamma_annealing = gamma_annealing
         self.penalty_annealing = penalty_annealing
         self.gamma0 = gamma
-        self.inner_iter = 0 # modulo inner loop iters
-        self.epoch_iter = 0 # epoch iters (for gamma update only)
+        self.inner_iter = 0  # modulo inner loop iters
+        self.epoch_iter = 0  # epoch iters (for gamma update only)
         self.epoch_length = epoch_length
         self.epoch_counter = 0
 
         if (gamma_annealing or penalty_annealing) and epoch_length is None:
-            raise ValueError("For gamma / penalty annealing, 'epoch_length' must be set to len(train_loader)!")
+            raise ValueError(
+                "For gamma / penalty annealing, 'epoch_length' must be set to len(train_loader)!"
+            )
 
         # gamma schedule -> 1
         if self.gamma_annealing:
+
             def gamma_schedule(step_num, gamma0, k0=None):
                 # (1 - gamma_k) decays like 1/k  ->  gamma_k -> 1, never equals 1
                 # at k=0 returns gamma0; k0 sets how fast it climbs
                 if k0 is None:
-                    k0 = 1.0 / (1.0 - gamma0)        # makes gamma_0 == gamma0 exactly
+                    k0 = 1.0 / (1.0 - gamma0)  # makes gamma_0 == gamma0 exactly
                 return 1.0 - 1.0 / (step_num**0.5 + k0)
+
             self.gamma_schedule = gamma_schedule
 
-        else: # constant schedule - no change in gamma
-            self.gamma_schedule = lambda step_num, gamma0: gamma0 # constant
+        else:  # constant schedule - no change in gamma
+            self.gamma_schedule = lambda step_num, gamma0: gamma0  # constant
 
         # K schedule for annealing penalty changes
         if self.penalty_annealing:
+
             def K_schedule(step_num, K0):
                 if K0 == 1:
-                    return 1.0 # constant
+                    return 1.0  # constant
 
                 k0 = 1.0 / (1.0 - K0)
                 return 1.0 - 1.0 / (step_num**0.5 + k0)
 
             self.K_schedule = K_schedule
-        else: # constant schedule - no change in gamma
-            self.K_schedule = lambda step_num, K: K # constant
+        else:  # constant schedule - no change in gamma
+            self.K_schedule = lambda step_num, K: K  # constant
 
         params, settings = self._make_group(
             m,
@@ -119,7 +124,7 @@ class PBM(DualOptimizer):
         dual_range: Tuple[float, float] = None,
         penalty_range: Tuple[float, float] = None,
         primal_update_process_length: int = 1,
-        rho = None,
+        rho=None,
         device=None,
     ):
         # Checked before defaulting init_duals below, which would otherwise mask
@@ -135,7 +140,10 @@ class PBM(DualOptimizer):
             init_duals = dual_range[0]
         if init_penalties is None:
             init_penalties = penalty_range[1]
-        for label, value in (("init_duals", init_duals), ("init_penalties", init_penalties)):
+        for label, value in (
+            ("init_duals", init_duals),
+            ("init_penalties", init_penalties),
+        ):
             if not (torch.as_tensor(value) > 0).all():
                 raise ValueError(
                     f"PBM needs {label} > 0: the dual update is multiplicative, so a "
@@ -173,7 +181,7 @@ class PBM(DualOptimizer):
                     "penalty range for ALM penalty update should be large. Note "
                     "that the penalty is in each iteration equal to lambda * rho, "
                     "which can give large numbers in norm. We suggest setting the "
-                    "upper range of the penalties to some bigger number. Having small penalty range" \
+                    "upper range of the penalties to some bigger number. Having small penalty range"
                     "might not lead to the alm-like behavior of the method.",
                     stacklevel=3,
                 )
@@ -328,8 +336,8 @@ class PBM(DualOptimizer):
             self.epoch_iter += 1
 
         if self.gamma_annealing and self.epoch_iter == self.epoch_length:
-            self.epoch_counter += 1 # increment the epoch
-            self.epoch_iter = 0 # reset the counter
+            self.epoch_counter += 1  # increment the epoch
+            self.epoch_iter = 0  # reset the counter
 
     def _extra_state(self) -> dict[str, Any]:
         return {
@@ -359,9 +367,7 @@ penalty_barrier_funcs = {
 }
 
 
-def _update_duals(
-    duals: Tensor, cdivp: Tensor, pbf_der, gamma: float
-) -> None:
+def _update_duals(duals: Tensor, cdivp: Tensor, pbf_der, gamma: float) -> None:
 
     pbf_der_val = pbf_der(cdivp)
     upd = pbf_der_val.mul(duals)
@@ -380,7 +386,7 @@ def _update_penalties_const(
     phi_der: Tensor = None,
     cdivp: Tensor = None,
     rho: float = None,
-    ):
+):
 
     pass
 
@@ -392,9 +398,9 @@ def _update_penalties_alm(
     phi_der: Tensor = None,
     cdivp: Tensor = None,
     rho: float = 2.0,
-    ):
+):
 
-    penalties.copy_(duals * rho) # the penalty update that transforms SPBM into ALM
+    penalties.copy_(duals * rho)  # the penalty update that transforms SPBM into ALM
 
 
 def _update_penalties_dimin(
@@ -434,8 +440,6 @@ def _update_penalties_aimd(
     penalties.add_(p_upd_add).mul_(p_upd_mult)
 
 
-
-
 penalty_updates = {
     "const": _update_penalties_const,
     "dimin": _update_penalties_dimin,
@@ -444,9 +448,7 @@ penalty_updates = {
 }
 
 
-PBM.__doc__ = (
-
-    r"""
+PBM.__doc__ = r"""
     A Dual Optimizer that works on the dual maximization tasks according to the Penalty-Barrier Method rule. Creates and updates dual variables.
 
     .. math::
@@ -502,4 +504,3 @@ PBM.__doc__ = (
         group, or as a mapping from group name to tensor. See
         :meth:`~humancompatible.train.dual_optim.base.DualOptimizer._gather_constraints`.
     """
-)
