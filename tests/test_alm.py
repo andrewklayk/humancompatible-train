@@ -66,8 +66,8 @@ class TestALM(unittest.TestCase):
         self.assertTrue(torch.allclose(self.alm_momentum.duals, expected_duals))
 
 
-    def test_alm_forward_update(self):
-        lagrangian = self.alm_default.forward_update(self.loss, self.constraints)
+    def test_alm_update_forward(self):
+        lagrangian = self.alm_default.update_forward(self.loss, self.constraints)
         expected_lagrangian = self.loss + torch.dot(self.alm_default.duals, self.constraints) + 0.5 * self.alm_default.penalty * torch.dot(self.constraints, self.constraints)
         self.assertTrue(torch.allclose(lagrangian, expected_lagrangian))
 
@@ -117,13 +117,13 @@ class TestALMFixes(unittest.TestCase):
 
         self.assertTrue(torch.allclose(alm_direct.duals, alm_via_forward.duals))
 
-    def test_forward_update_and_separate_forward_update_agree(self):
-        # forward_update() and forward() + update() must produce identical duals.
+    def test_update_forward_and_separate_update_forward_agree(self):
+        # update_forward() and forward() + update() must produce identical duals.
         c = torch.tensor([1.0, 2.0, 3.0])
         alm_combined = ALM(m=3, lr=0.1, penalty=1.0, momentum=0.9)
         alm_separate = ALM(m=3, lr=0.1, penalty=1.0, momentum=0.9)
 
-        alm_combined.forward_update(self.loss, c)
+        alm_combined.update_forward(self.loss, c)
         alm_separate.forward(self.loss, c)
         alm_separate.update(c)
 
@@ -156,12 +156,12 @@ class TestALMFixes(unittest.TestCase):
                     + 0.5 * alm.penalty * torch.dot(c, c))
         self.assertTrue(torch.allclose(lagrangian, expected))
 
-    def test_multi_group_forward_update_slices_correctly(self):
+    def test_multi_group_update_forward_slices_correctly(self):
         alm = ALM(m=2, lr=0.1, penalty=1.0)
         alm.add_constraint_group(m=3, lr=0.2)
 
         c = torch.tensor([1.0, 2.0, 10.0, 20.0, 30.0])
-        alm.forward_update(self.loss, c)
+        alm.update_forward(self.loss, c)
 
         self.assertTrue(torch.allclose(alm.param_groups[0]["params"][0], 0.1 * c[:2]))
         self.assertTrue(torch.allclose(alm.param_groups[1]["params"][0], 0.2 * c[2:]))
@@ -193,8 +193,8 @@ class TestALMHPR(unittest.TestCase):
         hpr = self._hpr(m=3, penalty=2.0, init_duals=0.7)
 
         for _ in range(5):
-            lag_q = quad.forward_update(self.loss, c)
-            lag_h = hpr.forward_update(self.loss, c)
+            lag_q = quad.update_forward(self.loss, c)
+            lag_h = hpr.update_forward(self.loss, c)
             self.assertTrue(torch.equal(lag_q, lag_h))
             self.assertTrue(torch.equal(quad.duals, hpr.duals))
 
@@ -207,7 +207,7 @@ class TestALMHPR(unittest.TestCase):
         c = torch.tensor([1.0, 0.5, -0.25])  # sigma = 3.0, 2.0, 0.5 > 0
         hpr = self._hpr(m=3, lr=lr, penalty=rho, init_duals=y0, is_ineq=True)
 
-        lag = hpr.forward_update(self.loss, c)
+        lag = hpr.update_forward(self.loss, c)
 
         y1 = torch.full((3,), y0) + lr * c
         self.assertTrue(torch.allclose(hpr.duals, y1))
@@ -221,7 +221,7 @@ class TestALMHPR(unittest.TestCase):
         c = torch.tensor([-3.0, -1.0, -2.0])  # sigma = -5, -1, -3 < 0
         hpr = self._hpr(m=3, lr=lr, penalty=rho, init_duals=y0, is_ineq=True)
 
-        lag = hpr.forward_update(self.loss, c)
+        lag = hpr.update_forward(self.loss, c)
 
         y1 = torch.full((3,), (1 - lr / rho) * y0)
         self.assertTrue(torch.allclose(hpr.duals, y1))
@@ -235,7 +235,7 @@ class TestALMHPR(unittest.TestCase):
         init = torch.tensor([0.2, 0.9, 0.5, 1.3])
         hpr = self._hpr(m=4, lr=lr, penalty=rho, init_duals=init.clone(), is_ineq=True)
 
-        lag = hpr.forward_update(self.loss, c)
+        lag = hpr.update_forward(self.loss, c)
 
         y1 = (1 - lr / rho) * init + (lr / rho) * torch.clamp(init + rho * c, min=0.0)
         self.assertTrue(torch.allclose(hpr.duals, y1))
@@ -258,7 +258,7 @@ class TestALMHPR(unittest.TestCase):
                 augmentation=augmentation,
             )
             # lr=0 freezes the duals, isolating the surrogate's primal gradient.
-            opt.forward_update(torch.zeros(()), (theta - 1.0).reshape(1)).backward()
+            opt.update_forward(torch.zeros(()), (theta - 1.0).reshape(1)).backward()
             return theta.grad.item()
 
         self.assertEqual(grad_of("hpr"), 0.0)
@@ -298,12 +298,12 @@ class TestALMHPR(unittest.TestCase):
 
         self.assertTrue(torch.equal(direct.duals, via_forward.duals))
 
-    def test_forward_update_and_separate_forward_update_agree(self):
+    def test_update_forward_and_separate_update_forward_agree(self):
         c = torch.tensor([1.0, -3.0, -0.5])
         combined = self._hpr(m=3, init_duals=1.0, is_ineq=True, momentum=0.9)
         separate = self._hpr(m=3, init_duals=1.0, is_ineq=True, momentum=0.9)
 
-        combined.forward_update(self.loss, c)
+        combined.update_forward(self.loss, c)
         separate.forward(self.loss, c)
         separate.update(c)
 
@@ -364,7 +364,7 @@ class TestALMDDP(unittest.TestCase):
         alm = ALM(m=3, lr=0.1, penalty=1.0)
         with patch('torch.distributed.all_reduce') as mock_ar:
             alm.update(self.constraints)
-            alm.forward_update(self.loss, self.constraints)
+            alm.update_forward(self.loss, self.constraints)
         mock_ar.assert_not_called()
 
     def test_update_calls_all_reduce_with_correct_args(self):
@@ -396,18 +396,18 @@ class TestALMDDP(unittest.TestCase):
             alm.update(self.constraints)
         self.assertTrue(torch.allclose(self.constraints, original))
 
-    def test_forward_update_uses_reduced_constraints_for_dual(self):
+    def test_update_forward_uses_reduced_constraints_for_dual(self):
         reduced = torch.tensor([2.0, 4.0, 6.0])
         def fake_all_reduce(tensor, **kwargs):
             tensor.copy_(reduced)
 
         alm = ALM(m=3, lr=0.1, penalty=1.0, process_group=self.pg)
         with patch('torch.distributed.all_reduce', side_effect=fake_all_reduce):
-            alm.forward_update(self.loss, self.constraints)
+            alm.update_forward(self.loss, self.constraints)
 
         self.assertTrue(torch.allclose(alm.duals, 0.1 * reduced))
 
-    def test_forward_update_lagrangian_uses_original_constraints(self):
+    def test_update_forward_lagrangian_uses_original_constraints(self):
         # Duals are updated with reduced constraints, but the Lagrangian must be
         # computed with the original constraints so autograd flows through ∂c/∂θ.
         reduced = torch.tensor([2.0, 4.0, 6.0])
@@ -416,7 +416,7 @@ class TestALMDDP(unittest.TestCase):
 
         alm = ALM(m=3, lr=0.1, penalty=1.0, process_group=self.pg)
         with patch('torch.distributed.all_reduce', side_effect=fake_all_reduce):
-            lagrangian = alm.forward_update(self.loss, self.constraints)
+            lagrangian = alm.update_forward(self.loss, self.constraints)
 
         updated_duals = 0.1 * reduced
         expected = (

@@ -15,7 +15,7 @@ is essentially one component: the map that updates those auxiliary variables.
 :class:`DualOptimizer` factors out everything else -- constraint-group
 bookkeeping, input validation, dual clamping, the three public entry points
 (:meth:`~DualOptimizer.forward`, :meth:`~DualOptimizer.update`,
-:meth:`~DualOptimizer.forward_update`), checkpointing, and the data-parallel
+:meth:`~DualOptimizer.update_forward`), checkpointing, and the data-parallel
 reduction -- leaving each subclass to implement two required hooks and, where
 needed, the optional ones below.
 
@@ -56,6 +56,7 @@ inside ``_dual_update`` itself. Getting this wrong silently changes an algorithm
 """
 
 import abc
+import warnings
 import copy
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional, Tuple
@@ -305,8 +306,8 @@ class DualOptimizer(Optimizer, abc.ABC):
 
         lagrangian = None
         if loss is not None:
-            base = self._initial_surrogate(loss, constraints, constraints_for_update)
-            lagrangian = base.clone()
+            # copy: the group terms are added in place and must not modify the caller's loss
+            lagrangian = loss.clone()
 
         offset = 0
         for group in self.param_groups:
@@ -355,7 +356,7 @@ class DualOptimizer(Optimizer, abc.ABC):
             modifies that tensor in place -- so ``forward`` → ``update`` →
             ``backward`` raises ``RuntimeError: one of the variables needed for
             gradient computation has been modified by an inplace operation``.
-            :meth:`forward_update` is not subject to this, and is the recommended
+            :meth:`update_forward` is not subject to this, and is the recommended
             entry point. Where the primal optimizer's ``step()`` goes relative to
             :meth:`update` makes no difference: the constraint tensor already
             holds the values from the current iterate.
@@ -375,7 +376,7 @@ class DualOptimizer(Optimizer, abc.ABC):
 
     step = update
 
-    def forward_update(self, loss: Tensor, constraints) -> Tensor:
+    def update_forward(self, loss: Tensor, constraints) -> Tensor:
         """Update the auxiliary variables and build the surrogate in one pass.
 
         Marginally cheaper than :meth:`forward` followed by :meth:`update`, free
@@ -383,7 +384,7 @@ class DualOptimizer(Optimizer, abc.ABC):
         the training loop::
 
             optimizer.zero_grad()
-            dual.forward_update(loss, constraints).backward()
+            dual.update_forward(loss, constraints).backward()
             optimizer.step()
 
         The surrogate is formed with the **post**-update multipliers, which is what
@@ -398,6 +399,15 @@ class DualOptimizer(Optimizer, abc.ABC):
         :return: The surrogate (Lagrangian) to call ``.backward()`` on.
         """
         return self._walk(loss, constraints, update=True)
+
+    def forward_update(self, loss: Tensor, constraints) -> Tensor:
+        """Deprecated alias of :meth:`update_forward`."""
+        warnings.warn(
+            "forward_update is deprecated; use update_forward",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.update_forward(loss, constraints)
 
     @property
     def duals(self) -> Tensor:
@@ -456,24 +466,6 @@ class DualOptimizer(Optimizer, abc.ABC):
         self, lagrangian: Tensor, group: dict[str, Any], snapshot: Any, c: Tensor
     ) -> None:
         """Add this group's constraint-dependent surrogate terms, in place."""
-
-    def _initial_surrogate(
-        self, loss: Tensor, constraints: Tensor, constraints_for_update: Tensor
-    ) -> Tensor:
-        """The term the surrogate starts from, before per-group terms are added.
-
-        Defaults to the objective, which is what every multiplier method wants.
-        Switching methods, whose surrogate *replaces* the objective rather than
-        augmenting it, override this instead of adding per-group terms.
-
-        Both constraint tensors are supplied because a switching method needs
-        each for a different purpose: any *decision* must be taken on
-        ``constraints_for_update`` so that data-parallel replicas agree on it,
-        while the returned tensor must be built from the local ``constraints`` so
-        that autograd still flows through this rank's data. Outside a process
-        group the two are the same tensor.
-        """
-        return loss
 
     def _snapshot(self, group: dict[str, Any]) -> Any:
         """What the surrogate may use; by default the live (post-update) duals."""

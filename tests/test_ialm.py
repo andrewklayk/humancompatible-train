@@ -50,12 +50,12 @@ class TestiALMFixes(unittest.TestCase):
 
         self.assertTrue(torch.allclose(alm_direct.duals, alm_via_forward.duals))
 
-    def test_forward_update_and_separate_forward_update_agree(self):
+    def test_update_forward_and_separate_update_forward_agree(self):
         c = torch.tensor([1.0, 2.0, 3.0])
         alm_combined = iALM(m=3, penalty=1.0, gamma=1e6, sigma=1.0, momentum=0.9)
         alm_separate = iALM(m=3, penalty=1.0, gamma=1e6, sigma=1.0, momentum=0.9)
 
-        alm_combined.forward_update(self.loss, c)
+        alm_combined.update_forward(self.loss, c)
         alm_separate.forward(self.loss, c)
         alm_separate.update(c)
 
@@ -93,7 +93,7 @@ class TestiALMFixes(unittest.TestCase):
     def test_ineq_slack_elimination(self):
         alm = iALM(m=3, penalty=2.0, gamma=1e6, sigma=1.0, init_duals=torch.ones(3), is_ineq=True)
         c = torch.tensor([0.5, -0.25, -3.0], requires_grad=True)
-        lagrangian = alm.forward_update(self.loss, c)
+        lagrangian = alm.update_forward(self.loss, c)
 
         # Full step lands on [lam + rho*c]_+ without needing the clamp.
         self.assertTrue(torch.allclose(alm.param_groups[0]["params"][0], torch.tensor([2.0, 0.5, 0.0])))

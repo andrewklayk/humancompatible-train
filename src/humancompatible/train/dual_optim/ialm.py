@@ -270,7 +270,7 @@ iALM.__doc__ = (
 
     .. note::
         Constraint values may be passed to :meth:`forward` / :meth:`update` /
-        :meth:`forward_update` as a flat tensor, as one tensor per constraint
+        :meth:`update_forward` as a flat tensor, as one tensor per constraint
         group, or as a mapping from group name to tensor. See
         :meth:`~humancompatible.train.dual_optim.base.DualOptimizer._gather_constraints`.
     """

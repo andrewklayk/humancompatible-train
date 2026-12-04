@@ -78,7 +78,7 @@ class TestPBMInitialization(unittest.TestCase):
 
     def test_augmented_lagrangian_pbf(self):
         pbm = PBM(gamma_annealing=False, penalty_annealing=False, m=2, pbf='augmented_lagrangian')
-        lagrangian = pbm.forward_update(torch.tensor(1.0), torch.tensor([0.1, -0.1]))
+        lagrangian = pbm.update_forward(torch.tensor(1.0), torch.tensor([0.1, -0.1]))
         self.assertTrue(torch.isfinite(lagrangian))
 
     def test_init_invalid_penalty_update_raises_error(self):
@@ -93,11 +93,11 @@ class TestDualAndPenaltyBounds(unittest.TestCase):
     def test_duals_clamped_to_range(self):
         """Test that duals are clamped to dual_range."""
         pbm = PBM(gamma_annealing=False, penalty_annealing=False, m=2, dual_range=(0.01, 10.0), init_duals=5.0)
-        # Large constraint violations through forward_update
+        # Large constraint violations through update_forward
         loss = torch.tensor(1.0)
         constraints = torch.tensor([1000.0, 1000.0])
         for _ in range(5):
-            pbm.forward_update(loss, constraints)
+            pbm.update_forward(loss, constraints)
         # Duals should not exceed upper bound
         self.assertTrue(torch.all(pbm.duals <= 10.0))
         # Duals should not fall below lower bound
@@ -110,7 +110,7 @@ class TestDualAndPenaltyBounds(unittest.TestCase):
         # Run multiple updates
         for _ in range(10):
             constraints = torch.tensor([0.5, 0.5])
-            pbm.forward_update(loss, constraints)
+            pbm.update_forward(loss, constraints)
         # Penalties should not exceed upper bound
         self.assertTrue(torch.all(pbm.penalties <= 100.0))
         # Penalties should not fall below lower bound
@@ -121,7 +121,7 @@ class TestDualAndPenaltyBounds(unittest.TestCase):
         pbm = PBM(gamma_annealing=False, penalty_annealing=False, m=3, dual_range=(1e-6, 1e-3), init_duals=5e-4)
         loss = torch.tensor(1.0)
         constraints = torch.tensor([0.1, 0.2, 0.3])
-        pbm.forward_update(loss, constraints)
+        pbm.update_forward(loss, constraints)
         self.assertTrue(torch.all(pbm.duals >= 1e-6))
         self.assertTrue(torch.all(pbm.duals <= 1e-3))
 
@@ -130,7 +130,7 @@ class TestPenaltyUpdateStrategies(unittest.TestCase):
     """Test different penalty update strategies."""
 
     def test_constant_penalty(self):
-        """Test that penalty_update='const' keeps penalties constant during forward_update."""
+        """Test that penalty_update='const' keeps penalties constant during update_forward."""
         init_penalty = 5.0
         pbm = PBM(gamma_annealing=False, penalty_annealing=False, m=3, penalty_update='const', init_penalties=init_penalty, penalty_range=(0.1, 100.))
         penalties_before = pbm.penalties.clone()
@@ -138,7 +138,7 @@ class TestPenaltyUpdateStrategies(unittest.TestCase):
         
         for _ in range(5):
             constraints = torch.tensor([0.1, 0.2, 0.3])
-            pbm.forward_update(loss, constraints)
+            pbm.update_forward(loss, constraints)
         
         self.assertTrue(torch.allclose(pbm.penalties, penalties_before))
 
@@ -152,7 +152,7 @@ class TestPenaltyUpdateStrategies(unittest.TestCase):
         constraints = torch.tensor([0.5, 0.5])
         
         for _ in range(5):
-            pbm.forward_update(loss, constraints)
+            pbm.update_forward(loss, constraints)
             penalties_history.append(pbm.penalties.clone())
         
         # Verify monotonic decrease (from 1 onwards since 0 is initial)
@@ -167,8 +167,8 @@ class TestPenaltyUpdateStrategies(unittest.TestCase):
         
         # Use larger constraint to see penalty difference
         constraint = torch.tensor([1.0])
-        pbm_adapt.forward_update(loss, constraint)
-        pbm_const.forward_update(loss, constraint)
+        pbm_adapt.update_forward(loss, constraint)
+        pbm_const.update_forward(loss, constraint)
         
         # Adaptive should differ from constant after update
         # (or at least both updates should complete without error)
@@ -182,7 +182,7 @@ class TestPenaltyUpdateStrategies(unittest.TestCase):
     #     loss = torch.tensor(1.0)
     #     # Use larger constraints to trigger meaningful updates
     #     constraints = torch.tensor([1.0, 1.0])
-    #     pbm.forward_update(loss, constraints)
+    #     pbm.update_forward(loss, constraints)
         
     #     # With dimin_dual, penalties should decrease due to low initial duals
     #     breakpoint()
@@ -250,7 +250,7 @@ class TestDualVariableUpdates(unittest.TestCase):
         constraints = torch.tensor([0.5, 0.5])
         
         # With gamma=0, new duals should be completely replaced
-        pbm.forward_update(loss, constraints)
+        pbm.update_forward(loss, constraints)
         # Just verify update happened without error
         self.assertEqual(len(pbm.duals), 2)
 
@@ -264,8 +264,8 @@ class TestDualVariableUpdates(unittest.TestCase):
         duals_high_before = pbm_high.duals.clone()
         duals_low_before = pbm_low.duals.clone()
         
-        pbm_high.forward_update(loss, constraints)
-        pbm_low.forward_update(loss, constraints)
+        pbm_high.update_forward(loss, constraints)
+        pbm_low.update_forward(loss, constraints)
         
         # High momentum should change duals less
         high_change = torch.abs(pbm_high.duals - duals_high_before).sum()
@@ -280,7 +280,7 @@ class TestDualVariableUpdates(unittest.TestCase):
         
         # Run multiple updates to accumulate momentum
         for _ in range(3):
-            pbm.forward_update(loss, constraints)
+            pbm.update_forward(loss, constraints)
         # Just verify no errors occur
         self.assertEqual(len(pbm.duals), 2)
 
@@ -303,7 +303,7 @@ class TestMultipleConstraintGroups(unittest.TestCase):
         pbm.add_constraint_group(m=2, kappa=0.5, penalty_update='dimin', pbf='quadratic_logarithmic')
         loss = torch.tensor(1.0)
         constraints = torch.tensor([0.5, 0.5, 0.1, 0.1])
-        pbm.forward_update(loss, constraints)
+        pbm.update_forward(loss, constraints)
         
         # Just verify both groups were updated
         self.assertEqual(len(pbm.penalties), 4)
@@ -314,7 +314,7 @@ class TestMultipleConstraintGroups(unittest.TestCase):
         pbm.add_constraint_group(m=2, pbf='quadratic_reciprocal', kappa=0.1, penalty_update='dimin')
         loss = torch.tensor(1.0)
         constraints = torch.tensor([0.5, 0.5, 0.5, 0.5])
-        pbm.forward_update(loss, constraints)
+        pbm.update_forward(loss, constraints)
         
         # Just verify both groups update without error
         self.assertEqual(len(pbm.duals), 4)
@@ -372,15 +372,15 @@ class TestLagrangianComputation(unittest.TestCase):
         
         self.assertTrue(lag_large > lag_small)
 
-    def test_forward_update_produces_same_lagrangian(self):
-        """Test that forward_update produces valid Lagrangian."""
+    def test_update_forward_produces_same_lagrangian(self):
+        """Test that update_forward produces valid Lagrangian."""
         pbm = PBM(gamma_annealing=False, penalty_annealing=False, m=2, gamma=0.8, init_duals=0.5, init_penalties=5.0)
         
         loss = torch.tensor(2.0)
         constraints = torch.tensor([0.3, 0.4])
         
-        # forward_update should produce a Lagrangian value
-        lag = pbm.forward_update(loss, constraints)
+        # update_forward should produce a Lagrangian value
+        lag = pbm.update_forward(loss, constraints)
         
         # Lagrangian should be a scalar
         self.assertTrue(lag.dim() == 0 or lag.shape == torch.Size([]))
@@ -416,7 +416,7 @@ class TestSerialization(unittest.TestCase):
         
         # Modify state
         constraints = torch.tensor([0.1, 0.2, 0.3])
-        pbm1.forward_update(loss, constraints)
+        pbm1.update_forward(loss, constraints)
         
         duals_before = pbm1.duals.clone()
         penalties_before = pbm1.penalties.clone()
@@ -437,7 +437,7 @@ class TestSerialization(unittest.TestCase):
         
         # Update some
         constraints = torch.tensor([0.1, 0.1, 0.2, 0.2, 0.2])
-        pbm1.forward_update(loss, constraints)
+        pbm1.update_forward(loss, constraints)
         
         state = pbm1.state_dict()
         pbm2 = PBM(gamma_annealing=False, penalty_annealing=False, m=2, kappa=0.1, penalty_update='dimin')
@@ -461,8 +461,8 @@ class TestParameterInteractions(unittest.TestCase):
         duals_fast_before = pbm_fast.duals.clone()
         duals_slow_before = pbm_slow.duals.clone()
         
-        pbm_fast.forward_update(loss, constraints)
-        pbm_slow.forward_update(loss, constraints)
+        pbm_fast.update_forward(loss, constraints)
+        pbm_slow.update_forward(loss, constraints)
         
         change_fast = torch.abs(pbm_fast.duals - duals_fast_before)
         change_slow = torch.abs(pbm_slow.duals - duals_slow_before)
@@ -475,11 +475,11 @@ class TestParameterInteractions(unittest.TestCase):
         constraints = torch.tensor([0.5])
         
         pbm_dimin = PBM(gamma_annealing=False, penalty_annealing=False, m=1, penalty_update='dimin', kappa=0.5, init_penalties=100.0)
-        pbm_dimin.forward_update(loss, constraints)
+        pbm_dimin.update_forward(loss, constraints)
         dimin_penalty = pbm_dimin.penalties.clone()
         
         pbm_adapt = PBM(gamma_annealing=False, penalty_annealing=False, m=1, penalty_update='dimin_adapt', kappa=0.5, init_penalties=100.0)
-        pbm_adapt.forward_update(loss, constraints)
+        pbm_adapt.update_forward(loss, constraints)
         
         # Both should be affected by kappa, though differently
         self.assertTrue(torch.all(dimin_penalty < 100.0))
@@ -497,7 +497,7 @@ class TestConstraintSatisfactionProgress(unittest.TestCase):
         
         # Positive constraint violation
         constraints = torch.tensor([1.0])
-        pbm.forward_update(loss, constraints)
+        pbm.update_forward(loss, constraints)
         
         duals_after = pbm.duals.clone()
         self.assertTrue(duals_after > duals_before)
@@ -510,7 +510,7 @@ class TestConstraintSatisfactionProgress(unittest.TestCase):
         
         lagrangians = []
         for _ in range(3):
-            lag = pbm.forward_update(loss, constraints)
+            lag = pbm.update_forward(loss, constraints)
             lagrangians.append(lag.item())
         
         # Just verify sequence is computed without error
@@ -524,7 +524,7 @@ class TestConstraintSatisfactionProgress(unittest.TestCase):
         
         penalties_list = [pbm.penalties.clone()]
         for _ in range(5):
-            pbm.forward_update(loss, constraints)
+            pbm.update_forward(loss, constraints)
             penalties_list.append(pbm.penalties.clone())
         
         for i in range(len(penalties_list) - 1):
