@@ -17,7 +17,7 @@ bookkeeping, input validation, dual clamping, the three public entry points
 (:meth:`~DualOptimizer.forward`, :meth:`~DualOptimizer.update`,
 :meth:`~DualOptimizer.forward_update`), checkpointing, and the data-parallel
 reduction -- leaving each subclass to implement two required hooks and, where
-needed, four optional ones.
+needed, the optional ones below.
 
 Subclass contract
 -----------------
@@ -45,9 +45,6 @@ Optional:
 ``_post_update(group, c)``
     Side effects that must happen after the duals are updated *and clamped* --
     penalty updates, or a buffer whose recursion needs the previous value.
-``_add_global_terms(lagrangian, constraints)``
-    Terms over the whole constraint vector rather than per group, e.g. a single
-    quadratic penalty shared by all groups.
 ``_end_of_step()``
     Bookkeeping that must run once per step, after all groups, and only on steps
     that updated -- geometric penalty schedules, epoch counters.
@@ -71,11 +68,6 @@ from torch.optim import Optimizer
 
 
 def _flat(c) -> Tensor:
-    """One group's constraint values as a 1-D tensor.
-
-    A list of tensors is concatenated rather than passed to ``torch.as_tensor``,
-    which would copy the values and drop their autograd graph.
-    """
     if isinstance(c, (list, tuple)):
         return torch.cat([_flat(x) for x in c])
     return torch.as_tensor(c).reshape(-1)
@@ -266,9 +258,7 @@ class DualOptimizer(Optimizer, abc.ABC):
                     f"registered groups {names}, missing {missing}, "
                     f"unknown {unknown}"
                 )
-            parts = [_flat(constraints[n]) for n in names]
-            _check(parts, names)
-            return parts[0] if len(parts) == 1 else torch.cat(parts)
+            constraints = [constraints[n] for n in names]
 
         if isinstance(constraints, Sequence) and not isinstance(
             constraints, (str, bytes)
@@ -289,24 +279,6 @@ class DualOptimizer(Optimizer, abc.ABC):
                 f"got {flat.numel()}"
             )
         return flat
-
-    # TODO: deprecated, used only in quadratic ineq constraints
-    def _penalty_constraints(self, constraints: Tensor) -> Tensor:
-        """The constraint vector as a quadratic penalty term should see it.
-
-        Returns the argument itself when no group is an inequality group, so the
-        all-equality path is unchanged down to the last bit.
-        """
-        if not any(group.get("is_ineq") for group in self.param_groups):
-            return constraints
-
-        parts = []
-        offset = 0
-        for group, n in zip(self.param_groups, self._sizes()):
-            chunk = constraints[offset : offset + n]
-            parts.append(chunk.clamp(min=0.0) if group.get("is_ineq") else chunk)
-            offset += n
-        return parts[0] if len(parts) == 1 else torch.cat(parts)
 
     # ------------------------------------------------------------------ #
     # the shared step
@@ -334,8 +306,7 @@ class DualOptimizer(Optimizer, abc.ABC):
         lagrangian = None
         if loss is not None:
             base = self._initial_surrogate(loss, constraints, constraints_for_update)
-            lagrangian = torch.zeros_like(base)
-            lagrangian.add_(base)
+            lagrangian = base.clone()
 
         offset = 0
         for group in self.param_groups:
@@ -359,9 +330,6 @@ class DualOptimizer(Optimizer, abc.ABC):
                 self._add_constraint_contributions(lagrangian, group, snapshot, c_local)
 
             offset += n
-
-        if lagrangian is not None:
-            self._add_global_terms(lagrangian, constraints)
 
         if update:
             self._end_of_step()
@@ -517,9 +485,6 @@ class DualOptimizer(Optimizer, abc.ABC):
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
         """Side effects to run after the duals are updated and clamped."""
-
-    def _add_global_terms(self, lagrangian: Tensor, constraints: Tensor) -> None:
-        """Add surrogate terms defined over the whole constraint vector, such as the flat quadratic penalty."""
 
     def _end_of_step(self) -> None:
         """Once-per-step bookkeeping, after all groups, on updating steps only."""

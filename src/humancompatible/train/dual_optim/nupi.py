@@ -116,9 +116,7 @@ class nuPI(DualOptimizer):
             settings["name"] = name
         self.add_param_group({"params": params, **settings})
 
-    # ------------------------------------------------------------------ #
-    # hooks
-    # ------------------------------------------------------------------ #
+    ##### method #####
 
     def _dual_update(self, group: dict[str, Any], c: Tensor) -> None:
         duals = group["params"][0]
@@ -134,9 +132,6 @@ class nuPI(DualOptimizer):
             _update_duals(duals, buffer, c, group["nu"], ki, kp)
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
-        # The controller's recursion consumes xi_t and only then advances it, so
-        # the buffer update must follow the dual step (and its clamp). xi_0 is the
-        # given initial buffer (eq. 15a), so c_0 does not advance it.
         if group.get("_momentum_initialized", False):
             _update_c_buffers(c, group["nu"], group["momentum_buffer"])
         group["_momentum_initialized"] = True
@@ -146,23 +141,19 @@ class nuPI(DualOptimizer):
     ) -> None:
         lagrangian.add_(snapshot @ c)
 
-    def _add_global_terms(self, lagrangian: Tensor, constraints: Tensor) -> None:
-        return
-
 
 def _update_c_buffers(
     constraints: Tensor,
     nu: float,
     buffer: Tensor,
 ) -> None:
-    """Update the error buffer of the PI controller."""
+    """Update the error buffer"""
     buffer.mul_(nu).add_(constraints, alpha=1 - nu)
 
 
 def _update_duals(
     duals: Tensor, buffer: Tensor, constraints: Tensor, nu: float, ki: float, kp: float
 ) -> None:
-    """Update duals with the PI controller recursion."""
     duals.add_(constraints, alpha=ki + kp * (1 - nu)).add_(buffer, alpha=-kp * (1 - nu))
 
 

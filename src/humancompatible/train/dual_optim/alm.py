@@ -8,7 +8,7 @@ from .base import DualOptimizer
 # cite: Stochastic Smoothed Primal-Dual Algorithms for Nonconvex Optimization with Linear Inequality Constraints
 # https://arxiv.org/pdf/2504.07607
 
-AUGMENTATIONS = ("quadratic", "hpr", None)
+AUGMENTATIONS = ("hpr", None)
 
 
 class ALM(DualOptimizer):
@@ -62,6 +62,8 @@ class ALM(DualOptimizer):
             process_group=process_group,
         )
 
+    # helpers to add a constraint group
+
     @classmethod
     def _make_group(
         cls,
@@ -94,6 +96,8 @@ class ALM(DualOptimizer):
             }
         )
         return [duals], cls._drop_none(settings)
+
+    # function to add constraint group exposed to user
 
     def add_constraint_group(
         self,
@@ -156,16 +160,13 @@ class ALM(DualOptimizer):
             settings["name"] = name
         self.add_param_group({"params": params, **settings})
 
-    # ------------------------------------------------------------------ #
-    # hooks
-    # ------------------------------------------------------------------ #
+    ###### actual method ######
 
     def _ascent_direction(self, group: dict[str, Any], c: Tensor) -> Tensor:
-        """This group's dual ascent direction, i.e. the surrogate's gradient in the duals."""
-        if self.augmentation in ("quadratic", None) or not group.get("is_ineq"):
+        """This group's dual ascent direction, i.e. the Lagrangian's gradient w.r.t. duals."""
+        if not self.augmentation or not group.get("is_ineq"):
             return c
-        duals = group["params"][0]
-        return (torch.clamp(duals + self.penalty * c, min=0.0) - duals) / self.penalty
+        return _hpr_direction(group["params"][0], c, self.penalty)
 
     def _dual_update(self, group: dict[str, Any], c: Tensor) -> None:
         momentum = group.get("momentum", 0.0)
@@ -180,7 +181,6 @@ class ALM(DualOptimizer):
             group["params"][0],
             buffer if momentum > 0 else d,
             group["lr"],
-            # c < 0 is a violation, not satisfaction, for equality constraints.
             group.get("restart") and group.get("is_ineq"),
             raw_constraints=c,
         )
@@ -188,28 +188,11 @@ class ALM(DualOptimizer):
     def _add_constraint_contributions(
         self, lagrangian: Tensor, group: dict[str, Any], snapshot: Any, c: Tensor
     ) -> None:
-        if self.augmentation in ("quadratic", None):
+        """Construct the Lagrangian, apart from the objective function"""
+        if not self.augmentation:
             lagrangian.add_(snapshot @ c)
             return
-
-        rho = self.penalty
-        if group.get("is_ineq"):
-            with torch.no_grad():
-                lam_star = torch.clamp(snapshot + rho * c, min=0.0)
-                step = lam_star - snapshot
-            lagrangian.add_(lam_star @ c)
-            lagrangian.add_(step.dot(step), alpha=-1.0 / (2 * rho))
-        else:
-            lagrangian.add_(snapshot @ c)
-            lagrangian.add_(0.5 * rho * torch.dot(c, c))
-
-    def _add_global_terms(self, lagrangian: Tensor, constraints: Tensor) -> None:
-        # Under HPR the quadratic already sits inside each group's term.
-        if self.augmentation == "hpr" or self.penalty == 0:
-            return
-        # Violations only for inequality groups; see _penalty_constraints.
-        c = self._penalty_constraints(constraints)
-        lagrangian.add_(0.5 * self.penalty * torch.dot(c, c))
+        _add_hpr_terms(lagrangian, snapshot, c, self.penalty, group.get("is_ineq"))
 
     def _extra_state(self) -> dict[str, Any]:
         return {"penalty": self.penalty, "augmentation": self.augmentation}
@@ -217,7 +200,27 @@ class ALM(DualOptimizer):
     def _load_extra_state(self, state: dict[str, Any]) -> None:
         self.penalty = state["penalty"]
         # Checkpoints written before the augmentation option lack the key.
-        self.augmentation = state.get("augmentation", "quadratic")
+        self.augmentation = state.get("augmentation", "hpr")
+
+
+def _hpr_direction(duals: Tensor, c: Tensor, rho) -> Tensor:
+    """Dual ascent direction of the AL with the inequality slack minimised out."""
+    return (torch.clamp(duals + rho * c, min=0.0) - duals) / rho
+
+
+def _add_hpr_terms(
+    lagrangian: Tensor, lam: Tensor, c: Tensor, rho, is_ineq: bool
+) -> None:
+    """Add the augmented-Lagrangian terms of one group; for inequalities the slack is minimised out."""
+    if is_ineq:
+        with torch.no_grad():
+            lam_star = torch.clamp(lam + rho * c, min=0.0)
+            step = lam_star - lam
+        lagrangian.add_(lam_star @ c)
+        lagrangian.sub_(step.dot(step) / (2 * rho))
+    else:
+        lagrangian.add_(lam @ c)
+        lagrangian.add_(0.5 * rho * torch.dot(c, c))
 
 
 def _update_c_buffers(
@@ -235,14 +238,13 @@ def _update_duals(
     buffer: Tensor,
     lr: float,
     restart: bool,
-    raw_constraints: Tensor = None,
+    raw_constraints: Tensor,
 ) -> None:
     """Update duals using the buffered constraint gradients."""
     duals.add_(buffer, alpha=lr)
     if restart:
         # Use raw constraints (not the EMA buffer) to check satisfaction.
-        check = raw_constraints if raw_constraints is not None else buffer
-        duals.masked_fill_(check < 0, 0.0)
+        duals.masked_fill_(raw_constraints < 0, 0.0)
 
 
 ALM.__doc__ = r"""
@@ -304,10 +306,6 @@ ALM.__doc__ = r"""
       the choice is purely a primal-side one. ``restart=True`` is also less necessary
       under HPR, since an inactive multiplier stops influencing the primal step while
       still nonzero.
-    * The clamp inside the dual update makes it a nonlinear function of the constraint
-      estimate, so with *stochastic* constraints HPR biases the multipliers upward
-      (Jensen), i.e. toward feasibility. The plain and quadratic dual updates are
-      linear in the estimate and carry no such bias.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int

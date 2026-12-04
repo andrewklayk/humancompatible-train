@@ -4,6 +4,7 @@ from torch.nn import Parameter
 from typing import Any, Optional, Tuple
 from torch import Tensor
 
+from .alm import _add_hpr_terms, _hpr_direction, _update_c_buffers
 from .base import DualOptimizer
 
 # cite: Stochastic inexact augmented Lagrangian method for nonconvex expectation constrained optimization
@@ -168,20 +169,14 @@ class iALM(DualOptimizer):
             settings["name"] = name
         self.add_param_group({"params": params, **settings})
 
-    # ------------------------------------------------------------------ #
-    # hooks
-    # ------------------------------------------------------------------ #
+    ##### actual method #####
 
     def _dual_update(self, group: dict[str, Any], c: Tensor) -> None:
         momentum = group.get("momentum", 0.0)
         buffer = group.get("momentum_buffer")
 
         if group.get("is_ineq"):
-            # c + s* for the slack s >= 0 minimised out of the AL in closed form.
-            duals = group["params"][0]
-            c = (torch.clamp(duals + group["penalty"] * c, min=0.0) - duals) / group[
-                "penalty"
-            ]
+            c = _hpr_direction(group["params"][0], c, group["penalty"])
 
         if momentum > 0:
             _update_c_buffers(c, momentum, group.get("dampening", 0.0), buffer)
@@ -197,31 +192,12 @@ class iALM(DualOptimizer):
         self, lagrangian: Tensor, group: dict[str, Any], snapshot: Any, c: Tensor
     ) -> None:
         # On updating steps the penalty has already been advanced by _post_update.
-        rho = group["penalty"]
-        if group.get("is_ineq"):
-            # HPR term = AL with the slack minimised out; value and gradient exact.
-            with torch.no_grad():
-                lam_star = torch.clamp(snapshot + rho * c, min=0.0)
-                step = lam_star - snapshot
-            lagrangian.add_(lam_star @ c)
-            lagrangian.sub_(step.dot(step) / (2 * rho))
-        else:
-            lagrangian.add_(snapshot @ c)
-            lagrangian.add_(0.5 * rho * torch.dot(c, c))
+        _add_hpr_terms(lagrangian, snapshot, c, group["penalty"], group.get("is_ineq"))
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
         # Advance after the dual step (which uses beta_k) and before the surrogate
         # is built, so the surrogate pairs lambda_{k+1} with beta_{k+1}.
         group["penalty"].mul_(group["sigma"])
-
-
-def _update_c_buffers(
-    constraints: Tensor,
-    momentum: float,
-    dampening: float,
-    buffer: Tensor,
-) -> None:
-    buffer.mul_(momentum).add_(constraints, alpha=1 - dampening)
 
 
 def _update_duals(
@@ -232,7 +208,8 @@ def _update_duals(
 ) -> None:
 
     update_mult = torch.min(penalty, gamma / torch.linalg.norm(buffer))
-    duals.add_(buffer, alpha=update_mult)
+    # tensor multiply, not alpha=: alpha would sync a GPU scalar to the host every step
+    duals.add_(buffer * update_mult)
 
 
 iALM.__doc__ = (

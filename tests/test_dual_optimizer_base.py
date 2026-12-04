@@ -254,12 +254,6 @@ class TestInequalityPenalty(unittest.TestCase):
         # d/dc [ y*c + (rho/2)c^2 ] = 0.5 + 2*3
         self.assertAlmostEqual(c.grad.item(), 6.5, places=6)
 
-    def test_equality_only_path_is_untouched(self):
-        # The fast path must return the argument itself, so the all-equality
-        # trajectories stay bit-exact.
-        opt = ALM(m=3, lr=0.1, penalty=1.0, is_ineq=False)
-        c = torch.tensor([1.0, -2.0, 3.0])
-        self.assertIs(opt._penalty_constraints(c), c)
 
     def test_penalty_zero_short_circuits(self):
         for opt in (
@@ -271,7 +265,7 @@ class TestInequalityPenalty(unittest.TestCase):
 
 
 class TestDistributedAvailableEverywhere(unittest.TestCase):
-    """Every dual optimizer accepts a process group, not just ALM."""
+    """Every dual optimizer accepts a process group."""
 
     def setUp(self):
         # The sentinel process group cannot answer get_world_size.

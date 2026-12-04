@@ -262,22 +262,6 @@ class TestALMHPR(unittest.TestCase):
             return theta.grad.item()
 
         self.assertEqual(grad_of("hpr"), 0.0)
-        self.assertAlmostEqual(grad_of("quadratic"), y0, places=6)
-
-    def test_lr_equal_penalty_gives_same_duals_as_quadratic(self):
-        # At lr == penalty both modes perform y <- [y + rho*c]_+, the default via its
-        # non-negativity clamp; only the surrogate differs.
-        rho = 1.0
-        c = torch.tensor([0.5, -0.3, -2.0])
-        quad = ALM(m=3, lr=rho, penalty=rho, init_duals=0.6, is_ineq=True, augmentation='quadratic')
-        hpr = self._hpr(m=3, lr=rho, penalty=rho, init_duals=0.6, is_ineq=True)
-
-        lag_q = quad.forward_update(self.loss, c)
-        lag_h = hpr.forward_update(self.loss, c)
-
-        self.assertTrue(torch.allclose(quad.duals, torch.clamp(0.6 + rho * c, min=0.0)))
-        self.assertTrue(torch.allclose(quad.duals, hpr.duals))
-        self.assertFalse(torch.allclose(lag_q, lag_h))
 
     # --- momentum smooths the HPR ascent direction ---
 
@@ -352,15 +336,9 @@ class TestALMHPR(unittest.TestCase):
         with self.assertRaises(ValueError):
             ALM(m=3, lr=0.1, penalty=-1.0, augmentation="hpr")
         with self.assertRaises(ValueError):
-            ALM(m=3, lr=0.1, penalty=-1.0, augmentation="quadratic")
-        with self.assertRaises(ValueError):
             ALM(m=3, lr=0.1, penalty=-1.0)
         # zero penalty stays valid in the default mode (Cooper parity relies on it)
         ALM(m=3, lr=0.1, penalty=0.0)
-
-    def test_rejects_unknown_augmentation(self):
-        with self.assertRaises(ValueError):
-            ALM(m=3, lr=0.1, penalty=1.0, augmentation="quadatric")
 
     def test_state_dict_round_trip(self):
         hpr = self._hpr(m=3, penalty=2.0, is_ineq=True)
@@ -371,14 +349,6 @@ class TestALMHPR(unittest.TestCase):
         restored.load_state_dict(state_dict)
         self.assertEqual(restored.augmentation, "hpr")
         self.assertEqual(restored.penalty, 2.0)
-
-    def test_legacy_state_dict_defaults_to_quadratic(self):
-        hpr = self._hpr(m=3, penalty=2.0, is_ineq=True)
-        state_dict = hpr.state_dict()
-        del state_dict["state"]["augmentation"]
-
-        hpr.load_state_dict(state_dict)
-        self.assertEqual(hpr.augmentation, "quadratic")
 
 
 class TestALMDDP(unittest.TestCase):
