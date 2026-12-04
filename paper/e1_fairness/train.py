@@ -1,5 +1,4 @@
 # general
-from math import prod
 from pathlib import Path
 
 import pandas as pd
@@ -43,20 +42,11 @@ def main(cfg: DictConfig):
     else:
         raise ValueError(f"Unknown sampling option: {cfg.data.sampling}")
 
-    # one constraint block per sensitive attribute, each with its own bound
-    sizes = cfg.data.get("group_sizes", [g_tr.shape[1]])
-    assert prod(sizes) == g_tr.shape[1], (sizes, g_tr.shape)
-    bounds = list(cfg.bound) if OmegaConf.is_list(cfg.bound) else [cfg.bound] * len(sizes)
-    c_bound = torch.cat([torch.full((k,), b) for k, b in zip(sizes, bounds)])
+    # intersectional: one constraint per crossed group (combination of sensitive attribute values)
+    c_bound = torch.full((g_tr.shape[1],), cfg.bound)
 
     def fairness(pred, sens):
-        # groups are crossed one-hots in itertools.product order; sum out the other attributes
-        s = sens.reshape(-1, *sizes)
-        return torch.cat([
-            demographic_parity(pred, s.movedim(i + 1, -1).reshape(len(sens), -1, k).sum(1),
-                               mode="overall", absolute=False, ratio=True)
-            for i, k in enumerate(sizes)
-        ])
+        return demographic_parity(pred, sens, mode="overall", ratio=True,)
 
     # model
     torch.manual_seed(cfg.torch_seed)
@@ -115,7 +105,8 @@ def full_eval_dict(model, datasets, epoch, c_bound):
     return res_dict
 
 def train(model, loader: torch.utils.data.DataLoader, datasets, primal, dual, epochs, c_bound) -> pd.DataFrame:
-    # TODO: add group reweighing in loss for BalancedBatchSampler ; (almost) not needed for Proportional...
+    # per-group weights undo the sampler's group shares; plain shuffling has none
+    w = getattr(loader.batch_sampler, "group_weights", None)
     model.train()
     history = []
 
@@ -133,7 +124,7 @@ def train(model, loader: torch.utils.data.DataLoader, datasets, primal, dual, ep
             preds, constraint = model(features, sens=groups)
             constraint -= c_bound
             
-            loss = bce(preds, labels)
+            loss = bce(preds, labels, weight=None if w is None else w[groups.argmax(1)].unsqueeze(1))
             lagr = dual.forward_update(loss, constraint)
             
             lagr.backward()
