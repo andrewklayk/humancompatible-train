@@ -19,19 +19,15 @@ instead, or :math:`|s - s_g|` in overall mode (two-sided; nonsmooth at 0)::
     dual = ALM(m=k * (k - 1), lr=0.01, is_ineq=True)
     ...
     c = demographic_parity(torch.sigmoid(logits), sens) - 0.05
-    dual.forward_update(loss, c).backward()
+    dual.update_forward(loss, c).backward()
 
-``sens`` is a one-hot ``(n, k)`` group-membership matrix. Everything is a few matrix
-products with no host-device syncs, so the functions are cheap to call and backpropagate
-through on every step.
+``sens`` is a one-hot ``(n, k)`` group-membership matrix.
 
 On a minibatch, a group may have no samples (or, for the rates conditioned on the
 label, no samples with that label). Its statistic is then undefined, so every gap
 involving it is set to 0 instead: no evidence,
 rather than a spurious violation. Note this still reads as "satisfied" once the
-bound is subtracted; group-balanced batches
-(:class:`~humancompatible.train.fairness.utils.BalancedBatchSampler`) avoid the
-case altogether.
+bound is subtracted.
 """
 
 import torch
@@ -59,8 +55,12 @@ def _gaps(
     ``ref`` is the batch-wide statistic, used in ``"overall"`` mode.
     """
     if mode == "overall":
-        # shortcut: plain division, undefined if the batch-wide statistic is exactly 0; guard if that occurs.
-        diff = 1 - stat / ref if ratio else ref - stat
+        if ratio:
+            # A where() on the output alone still back-propagates 0 * inf = NaN; make the denominator safe first.
+            ok = ref != 0
+            diff = torch.where(ok, 1 - stat / torch.where(ok, ref, torch.ones_like(ref)), 0.0)
+        else:
+            diff = ref - stat
         diff = torch.where(present, diff, torch.zeros_like(diff))
         return diff.abs() if absolute else diff
     if mode != "pairwise":
