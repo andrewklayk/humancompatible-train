@@ -8,9 +8,9 @@ Every algorithm in this module solves the same problem template
     \\quad \\text{s.t.} \\quad \\mathbb{E}[c(\\theta, \\zeta)] \\le 0,
 
 by forming a scalar surrogate whose gradient with respect to :math:`\\theta` costs
-a single backward pass, and driving auxiliary variables (multipliers, and for some
+a single backward pass, and driving dual variables (multipliers, and for some
 methods penalties) from constraint *values* alone. What distinguishes the methods
-is essentially one component: the map that updates those auxiliary variables.
+is essentially one component: the map that updates those dual variables.
 
 :class:`DualOptimizer` factors out everything else -- constraint-group
 bookkeeping, input validation, dual clamping, the three public entry points
@@ -25,7 +25,7 @@ Subclass contract
 Required:
 
 ``_dual_update(group, c)``
-    Advance this group's auxiliary variables in place, given the group's slice of
+    Advance this group's dual variables in place, given the group's slice of
     the constraint vector. The base clamps the duals to the group's range
     immediately afterwards.
 ``_add_constraint_contributions(lagrangian, group, snapshot, c)``
@@ -345,8 +345,7 @@ class DualOptimizer(Optimizer, abc.ABC):
         """Build the surrogate at the current multipliers, changing no state.
 
         :param loss: Objective value.
-        :param constraints: Constraint values; flat tensor,
-            or name-keyed mapping.
+        :param constraints: Constraint values, in any of the accepted forms.
         :return: The surrogate (Lagrangian) to call ``.backward()`` on.
 
         .. warning::
@@ -364,7 +363,7 @@ class DualOptimizer(Optimizer, abc.ABC):
         return self._walk(loss, constraints, update=False)
 
     def update(self, constraints) -> None:
-        """Update the auxiliary variables only.
+        """Update the dual variables only.
 
         :param constraints: Constraint values, in any of the accepted forms.
 
@@ -377,7 +376,7 @@ class DualOptimizer(Optimizer, abc.ABC):
     step = update
 
     def update_forward(self, loss: Tensor, constraints) -> Tensor:
-        """Update the auxiliary variables and build the surrogate in one pass.
+        """Update the dual variables and build the surrogate in one pass.
 
         Marginally cheaper than :meth:`forward` followed by :meth:`update`, free
         of that pairing's ordering constraint, and the recommended entry point for
@@ -437,10 +436,7 @@ class DualOptimizer(Optimizer, abc.ABC):
         """"""
         state_dict = super().state_dict()
         state_dict["state"].update(self._extra_state())
-        # Store the dual tensors themselves rather than the param IDs PyTorch
-        # substitutes, so a checkpoint round-trips without a matching optimizer.
-        # Note the IDs PyTorch assigns are global across groups, so they cannot
-        # be used to index into a single group's param list.
+        # Store the dual tensors themselves rather than the param IDs
         for id_pg, pg in enumerate(state_dict["param_groups"]):
             pg["params"] = list(self.param_groups[id_pg]["params"])
         # Copy so the checkpoint does not follow the live tensors as training continues.
@@ -459,7 +455,7 @@ class DualOptimizer(Optimizer, abc.ABC):
 
     @abc.abstractmethod
     def _dual_update(self, group: dict[str, Any], c: Tensor) -> None:
-        """Advance this group's auxiliary variables in place."""
+        """Advance this group's dual variables in place."""
 
     @abc.abstractmethod
     def _add_constraint_contributions(
@@ -472,7 +468,7 @@ class DualOptimizer(Optimizer, abc.ABC):
         return group["params"][0]
 
     def _should_update(self, group: dict[str, Any]) -> bool:
-        """Whether this step updates this group's auxiliary variables."""
+        """Whether this step updates this group's dual variables."""
         return True
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:

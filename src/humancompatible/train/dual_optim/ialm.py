@@ -132,6 +132,8 @@ class iALM(DualOptimizer):
         :type is_ineq: bool
         :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
         :type name: str
+        :param device: Device for the new dual variables. Defaults to the device of the first group.
+        :type device: torch.device, optional
 
         .. note::
             Parameters here will default to values set when initializing the dual optimizer.
@@ -202,8 +204,8 @@ class iALM(DualOptimizer):
 
 def _update_duals(
     duals: Tensor,
-    penalty: float,
-    gamma: float,
+    penalty: Tensor,
+    gamma: Tensor,
     buffer: Tensor,
 ) -> None:
 

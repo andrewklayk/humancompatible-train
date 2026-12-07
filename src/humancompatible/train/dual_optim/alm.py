@@ -134,6 +134,8 @@ class ALM(DualOptimizer):
         :type restart: bool
         :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
         :type name: str
+        :param device: Device for the new dual variables. Defaults to the device of the first group.
+        :type device: torch.device, optional
 
         .. note::
             Parameters here will default to values set when initializing the dual optimizer.
@@ -200,7 +202,11 @@ class ALM(DualOptimizer):
     def _load_extra_state(self, state: dict[str, Any]) -> None:
         self.penalty = state["penalty"]
         # Checkpoints written before the augmentation option lack the key.
-        self.augmentation = state.get("augmentation", "hpr")
+        augmentation = state.get("augmentation", "hpr")
+        if augmentation not in AUGMENTATIONS:
+            raise ValueError(f"Unsupported augmentation in checkpoint: {augmentation!r}")
+        # Same rule as __init__: a zero penalty means the plain Lagrangian (HPR divides by it).
+        self.augmentation = augmentation if self.penalty > 0 else None
 
 
 def _hpr_direction(duals: Tensor, c: Tensor, rho) -> Tensor:
@@ -259,23 +265,8 @@ ALM.__doc__ = r"""
 
         \pmb{\lambda}_{t+1} & \leftarrow \pmb{\lambda}_t + \gamma \mathbf{c}_t(\theta_{t})
 
-    Setting ``penalty > 0`` augments the Lagrangian; ``augmentation`` picks the form
-    and defaults to ``"hpr"`` when left unset. Passing ``augmentation="quadratic"``
-    instead adds a quadratic penalty term; the dual update is unchanged:
-
-    .. math::
-
-        \mathcal{L}_{t+1} \leftarrow f_t(\theta_{t}) + \pmb{\lambda}_{t+1}^T \mathbf{c}_t(\theta_{t}) + \frac{\rho}{2} \| \mathbf{c}_t(\theta_{t}) \|^2_2
-
-    For constraint groups registered with ``is_ineq=True`` the quadratic term acts
-    on the violation, :math:`\frac{\rho}{2} \| [\mathbf{c}_t(\theta_t)]_+ \|^2_2`,
-    since penalising the raw value of an inequality constraint would also penalise
-    being strictly feasible. The linear term and the dual update always use the raw
-    values.
-
-    ``augmentation="hpr"`` (the implicit default whenever ``penalty > 0``) is the
-    Hestenes--Powell--Rockafellar augmentation, in which the linear and quadratic
-    terms are replaced by a single expression per group,
+    Setting ``penalty > 0`` augments the Lagrangian with the
+    Hestenes--Powell--Rockafellar (HPR) expression, one per group,
 
     .. math::
 
@@ -286,26 +277,20 @@ ALM.__doc__ = r"""
         \pmb{\lambda}_{t+1} \leftarrow \left( 1 - \tfrac{\gamma}{\rho} \right) \pmb{\lambda}_t
             + \tfrac{\gamma}{\rho} \big[ \pmb{\lambda}_t + \rho \, \mathbf{c}_t(\theta_t) \big]_+
 
-    for inequality groups, the dual update again being gradient ascent on the
-    surrogate. Writing :math:`\sigma = \pmb{\lambda} + \rho \mathbf{c}` for the trial
-    multiplier, the whole difference between the two augmented modes is where the
-    clamp sits: the weight the surrogate puts on :math:`\partial \mathbf{c} /
-    \partial \theta` is :math:`\max(\pmb{\lambda}, \sigma)` for ``"quadratic"`` but
-    :math:`\max(0, \sigma)` for ``"hpr"``. The quadratic penalty therefore never lets
-    a multiplier's pull on the primal step fall below :math:`\pmb{\lambda}` however
-    feasible the constraint is, whereas HPR switches that pull off entirely once
-    :math:`\sigma \le 0`. Three practical consequences:
+    for inequality groups, where :math:`\rho` is ``penalty``; the dual update is
+    gradient ascent on the surrogate. Writing :math:`\sigma = \pmb{\lambda} + \rho
+    \mathbf{c}` for the trial multiplier, the weight the surrogate puts on
+    :math:`\partial \mathbf{c} / \partial \theta` is :math:`\max(0, \sigma)`, so a
+    multiplier stops pulling on the primal step once :math:`\sigma \le 0`. Consequences:
 
     * HPR is a **no-op for equality groups**, where
       :math:`\frac{1}{2\rho}(\|\pmb{\mu} + \rho \mathbf{h}\|^2 - \|\pmb{\mu}\|^2)
       = \pmb{\mu}^T \mathbf{h} + \frac{\rho}{2}\|\mathbf{h}\|^2` identically and the
       dual update is unchanged.
-    * At ``lr == penalty`` both augmented modes perform the *same* dual update
-      :math:`\pmb{\lambda}_{t+1} = [\pmb{\lambda}_t + \rho \mathbf{c}_t]_+` --
-      ``"quadratic"`` reaches it via the non-negativity clamp -- so at that setting
-      the choice is purely a primal-side one. ``restart=True`` is also less necessary
-      under HPR, since an inactive multiplier stops influencing the primal step while
-      still nonzero.
+    * At ``lr == penalty`` the dual update is
+      :math:`\pmb{\lambda}_{t+1} = [\pmb{\lambda}_t + \rho \mathbf{c}_t]_+`.
+      ``restart=True`` is less necessary under HPR, since an inactive multiplier
+      stops influencing the primal step while still nonzero.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
@@ -325,7 +310,7 @@ ALM.__doc__ = r"""
     :type is_ineq: bool
     :param restart: Whether to set the dual variables to zero immediately on strict satisfaction of corresponding constraints. Not recommended for stochastic constraints.
     :type restart: bool
-    :param augmentation: Which augmentation to form: `None`(default -- no augmentation term if`penalty == 0`, else`"hpr"`), `"quadratic"`, or `"hpr"`. `"hpr"` requires `penalty > 0` and, on inequality groups, replaces the linear-plus-quadratic terms by the Hestenes-Powell-Rockafellar expression above.
+    :param augmentation: `None` or `"hpr"`. Either way, `penalty > 0` gives the HPR augmentation above and `penalty == 0` the plain Lagrangian.
     :type augmentation: str, optional
     :param process_group: Distributed process group for DDP. When set, constraint values are averaged across all workers via ``dist.all_reduce`` before each dual update, keeping dual variables consistent across replicas. Defaults to ``None`` (no synchronization).
     :type process_group: dist.ProcessGroup, optional
