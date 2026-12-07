@@ -42,8 +42,7 @@ def main(cfg: DictConfig):
     else:
         raise ValueError(f"Unknown sampling option: {cfg.data.sampling}")
 
-    # intersectional: one constraint per crossed group (combination of sensitive attribute values)
-    c_bound = torch.full((g_tr.shape[1],), cfg.bound)
+    c_bound = cfg.bound
 
     def fairness_con(pred, sens):
         return demographic_parity(pred, sens, mode="overall", ratio=False, absolute=False, bound=c_bound)
