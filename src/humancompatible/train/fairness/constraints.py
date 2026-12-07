@@ -37,18 +37,20 @@ __all__ = ["demographic_parity", "equalized_odds", "loss_gap"]
 
 
 def _group_means(x: Tensor, w: Tensor, sens: Tensor) -> tuple[Tensor, Tensor, Tensor]:
-    """Weighted means ``sum(w * x) / sum(w)`` per group and over the batch, plus group presence.
+    """Weighted means ``sum(w * x) / sum(w)`` per group, over the batch, and group presence.
 
-    Rates are weighted means of ``pred``: weight 1 for the positive rate, ``label`` for
-    TPR, ``1 - label`` for FPR. Counts are integers for one-hot ``sens``, so clamping at 1
-    only affects empty groups (masked later) and keeps their gradient finite.
+    ``x`` is the predictions for rate constraints, loss for loss constraints.
+    ``w = torch.ones_like(x)`` for positive rate, ``label`` for TPR, 1-``label`` for FPR.
+    
+    If a group is absent from the batch, returns all zeros for that group.
     """
-    num, den = (w * x) @ sens, w @ sens
+    num = (w * x) @ sens
+    den = w @ sens
     return num / den.clamp(min=1), num.sum() / den.sum().clamp(min=1), den > 0
 
 
 def _gaps(
-    stat: Tensor, present: Tensor, mode: str, absolute: bool, ref: Tensor, ratio: bool
+    stat: Tensor, present: Tensor, bound: float, mode: str, absolute: bool, ref: Tensor, ratio: bool
 ) -> Tensor:
     """Gaps of ``stat`` in the given ``mode`` (see module docstring), zeroed where a group is absent.
 
@@ -56,18 +58,20 @@ def _gaps(
     """
     if mode == "overall":
         if ratio:
-            # A where() on the output alone still back-propagates 0 * inf = NaN; make the denominator safe first.
-            ok = ref != 0
+            ok = (ref != 0) & present # "overall is not 0" and "group is not absent from batch"
             diff = torch.where(ok, 1 - stat / torch.where(ok, ref, torch.ones_like(ref)), 0.0)
         else:
+            ok = present
             diff = ref - stat
-        diff = torch.where(present, diff, torch.zeros_like(diff))
-        return diff.abs() if absolute else diff
+        diff = torch.where(ok, diff, torch.zeros_like(diff))
+        if absolute:
+            diff = diff.abs()
+        return diff - torch.where(ok, bound, 0.0)
+    
     if mode != "pairwise":
         raise ValueError(f"mode must be 'pairwise' or 'overall', got {mode!r}")
     if ratio:
         raise ValueError("ratio=True is only supported for mode='overall'")
-    # Integer pair indices instead of boolean masks: boolean indexing syncs with the device.
     k, device = stat.shape[0], stat.device
     if absolute:
         i, j = torch.triu_indices(k, k, 1, device=device)
@@ -75,12 +79,15 @@ def _gaps(
         i = torch.arange(k, device=device).repeat_interleave(k - 1)
         j = torch.arange(k - 1, device=device).repeat(k)
         j = j + (j >= i)
-    diff = torch.where(present[i] & present[j], stat[i] - stat[j], 0.0)
-    return diff.abs() if absolute else diff
+    both_present = present[i] & present[j]
+    diff = torch.where(both_present, stat[i] - stat[j], 0.0)
+    if absolute:
+        diff = diff.abs()
+    return diff - torch.where(both_present, bound, 0.0)
 
 
 def demographic_parity(
-    pred: Tensor, sens: Tensor, mode: str = "pairwise", absolute: bool = False, ratio: bool = False
+    pred: Tensor, sens: Tensor, bound: float = 0, mode: str = "pairwise", absolute: bool = False, ratio: bool = False
 ) -> Tensor:
     """Demographic-parity gaps in the positive rate :math:`p_g = P(\\hat Y = 1 | S = g)` of each group :math:`g`.
 
@@ -99,13 +106,14 @@ def demographic_parity(
     """
     pred = pred.reshape(-1)
     stat, ref, present = _group_means(pred, torch.ones_like(pred), sens)
-    return _gaps(stat, present, mode, absolute, ref, ratio)
+    return _gaps(stat, present, bound, mode, absolute, ref, ratio)
 
 
 def equalized_odds(
     pred: Tensor,
     sens: Tensor,
     label: Tensor,
+    bound: float = 0,
     mode: str = "pairwise",
     absolute: bool = False,
     ratio: bool = False,
@@ -133,12 +141,12 @@ def equalized_odds(
     gaps = []
     for w in (label, 1 - label):  # TPR, FPR
         stat, ref, present = _group_means(pred, w, sens)
-        gaps.append(_gaps(stat, present, mode, absolute, ref, ratio))
+        gaps.append(_gaps(stat, present, bound, mode, absolute, ref, ratio))
     return torch.cat(gaps)
 
 
 def loss_gap(
-    loss: Tensor, sens: Tensor, mode: str = "pairwise", absolute: bool = False, ratio: bool = False
+    loss: Tensor, sens: Tensor, bound: float = 0, mode: str = "pairwise", absolute: bool = False, ratio: bool = False
 ) -> Tensor:
     """Gaps in the mean loss :math:`l_g` of each group :math:`g`.
 
@@ -157,5 +165,5 @@ def loss_gap(
     """
     loss = loss.reshape(-1)
     stat, ref, present = _group_means(loss, torch.ones_like(loss), sens)
-    gaps = _gaps(stat, present, mode, absolute, ref, ratio)
+    gaps = _gaps(stat, present, bound, mode, absolute, ref, ratio)
     return -gaps if mode == "overall" and not absolute else gaps
