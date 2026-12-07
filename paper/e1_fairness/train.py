@@ -9,7 +9,7 @@ from torch.nn.functional import binary_cross_entropy as bce
 from humancompatible.train.fairness.constraints import demographic_parity, equalized_odds
 from humancompatible.train.fairness.utils import BalancedBatchSampler, ProportionalBatchSampler
 # experiment
-from model import FairnessClassifier
+from model import BaseClassifier, FairnessClassifier
 from data import load_income
 # hydra
 import hydra
@@ -45,13 +45,12 @@ def main(cfg: DictConfig):
     # intersectional: one constraint per crossed group (combination of sensitive attribute values)
     c_bound = torch.full((g_tr.shape[1],), cfg.bound)
 
-    def fairness(pred, sens):
-        return demographic_parity(pred, sens, mode="overall", ratio=True,)
+    def fairness_con(pred, sens):
+        return demographic_parity(pred, sens, mode="overall", ratio=False, absolute=False, bound=c_bound)
 
     # model
     torch.manual_seed(cfg.torch_seed)
-    model = FairnessClassifier(
-        fairness_constraint=fairness,
+    model = BaseClassifier(
         input_dim=f_tr.shape[1],
         hidden_dim=32,
         output_dim=1
@@ -63,12 +62,12 @@ def main(cfg: DictConfig):
     #### run ####
     history_df = train(
         model,
+        fairness_con,
         dataloader,
         datasets,
-        primal=torch.optim.Adam(model.parameters(), lr=cfg.method.primal_lr),
+        primal=torch.optim.AdamW(model.parameters(), lr=cfg.method.primal_lr),
         dual=dual_opt,
         epochs=cfg.epochs,
-        c_bound=c_bound
     )
 
     # one column per config value (e.g. method.dual.lr), repeated on every epoch row
@@ -77,17 +76,18 @@ def main(cfg: DictConfig):
 
     
 
-def eval_model(model, dataset):
+def eval_model(model, constraint_fn, dataset):
     features, groups, labels = dataset[:]
-    preds, constraint = model(features, sens=groups)
+    preds = model(features)
+    constraint = constraint_fn(preds, groups)
     loss = bce(preds, labels)
     return loss, constraint
 
-def full_eval_dict(model, datasets, epoch, c_bound):
+def full_eval_dict(model, datasets, constraint_fn, epoch):
     with torch.no_grad():
-        train_loss, train_constraint = eval_model(model, datasets["train"])
-        val_loss, val_constraint = eval_model(model, datasets["val"])
-        test_loss, test_constraint = eval_model(model, datasets["test"])
+        train_loss, train_constraint = eval_model(model, constraint_fn, datasets["train"])
+        val_loss, val_constraint = eval_model(model, constraint_fn, datasets["val"])
+        test_loss, test_constraint = eval_model(model, constraint_fn, datasets["test"])
 
     res_dict = {}
     res_dict.update({f"train_c{j}": train_constraint[j].item() for j in range(len(train_constraint))})
@@ -99,12 +99,12 @@ def full_eval_dict(model, datasets, epoch, c_bound):
         "val_loss": val_loss.item(),
         "test_loss": test_loss.item(),
         # bounds differ per constraint, so log the violation here
-        **{f"{s}_viol": (c - c_bound).max().item() for s, c in
+        **{f"{s}_viol": c.max().item() for s, c in
            [("train", train_constraint), ("val", val_constraint), ("test", test_constraint)]},
     })
     return res_dict
 
-def train(model, loader: torch.utils.data.DataLoader, datasets, primal, dual, epochs, c_bound) -> pd.DataFrame:
+def train(model, constraint_fn, loader: torch.utils.data.DataLoader, datasets, primal, dual, epochs) -> pd.DataFrame:
     # per-group weights undo the sampler's group shares; plain shuffling has none
     w = getattr(loader.batch_sampler, "group_weights", None)
     model.train()
@@ -112,7 +112,7 @@ def train(model, loader: torch.utils.data.DataLoader, datasets, primal, dual, ep
 
     # evaluate on validation set
     model.eval()
-    res_dict = full_eval_dict(model, datasets, 0, c_bound)
+    res_dict = full_eval_dict(model, datasets, constraint_fn, 0)
     history.append(res_dict)
     model.train()
 
@@ -121,18 +121,18 @@ def train(model, loader: torch.utils.data.DataLoader, datasets, primal, dual, ep
             primal.zero_grad()
 
             features, groups, labels = batch
-            preds, constraint = model(features, sens=groups)
-            constraint -= c_bound
+            preds = model(features)
+            constraint = constraint_fn(preds, groups)
             
             loss = bce(preds, labels, weight=None if w is None else w[groups.argmax(1)].unsqueeze(1))
-            lagr = dual.forward_update(loss, constraint)
+            lagr = dual.update_forward(loss, constraint)
             
             lagr.backward()
             primal.step()
 
         # evaluate on validation set
         model.eval()
-        res_dict = full_eval_dict(model, datasets, epoch, c_bound)
+        res_dict = full_eval_dict(model, datasets, constraint_fn, epoch)
         history.append(res_dict)
         model.train()
 
