@@ -5,6 +5,9 @@ import torch
 from humancompatible.train.fairness import demographic_parity, equalized_odds, loss_gap
 
 # 3 groups; group 2 is absent from the batch.
+# smooth positive rate = (0.9 + 0.7)/2 = 0.8, (0.2+0.4)/2 = 0.3, undefined; overall = 0.55
+# smooth TPR = 0.9/1, 0.2/1, undefined; overall = 0.55
+# smooth FPR = 0.7, 0.4, overall = 0.55
 SENS = torch.tensor([[1., 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0]])
 PRED = torch.tensor([0.9, 0.7, 0.2, 0.4], requires_grad=True)
 LABEL = torch.tensor([1., 0, 1, 0])
@@ -41,6 +44,23 @@ class TestRateConstraints(unittest.TestCase):
         torch.testing.assert_close(c[0], torch.tensor(0.7))
         torch.testing.assert_close(c[6], torch.tensor(0.3))
 
+    def test_ratio_zero_reference_has_finite_grad(self):
+        # No positive labels: the TPR reference is 0, so the ratio gaps must be 0 with a finite gradient.
+        pred = PRED.detach().clone().requires_grad_()
+        c = equalized_odds(pred, SENS, torch.zeros(4), mode="overall", ratio=True)
+        torch.testing.assert_close(c[:3], torch.zeros(3))
+        c.sum().backward()
+        self.assertTrue(pred.grad.isfinite().all())
+
+    def test_bound_subtracted_correctly_pairwise(self):
+        # With a non-zero bound, the function should subtract it from groups that are present but leave absent groups at 0
+        c = demographic_parity(PRED, SENS, bound=0.1, mode="pairwise")
+        torch.testing.assert_close(c, torch.tensor([0.4, 0., -0.6, 0, 0, 0]))
+
+    def test_bound_subtracted_correctly_overall(self):
+        # With a non-zero bound, the function should subtract it from groups that are present but leave absent groups at 0
+        c = demographic_parity(PRED, SENS, bound=0.1, mode="overall")
+        torch.testing.assert_close(c, torch.tensor([-0.35, 0.15, 0]))
 
 class TestLossGap(unittest.TestCase):
     def test_loss_gap(self):
