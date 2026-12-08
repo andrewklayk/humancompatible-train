@@ -47,8 +47,9 @@ def main(cfg: DictConfig):
     # model
     torch.manual_seed(cfg.torch_seed)
     model = FairnessClassifier(
+        # intersectional (one constraint per crossed group), same constraint as train.py
         fairness_constraint=lambda pred, sens: demographic_parity(
-            pred, sens, mode="overall", absolute=False, ratio=True),
+            pred, sens, mode="overall", absolute=False, ratio=False, bound=cfg.bound),
         input_dim=f_tr.shape[1],
         hidden_dim=32,
         output_dim=1
@@ -82,7 +83,6 @@ def main(cfg: DictConfig):
         dataloader,
         datasets,
         solver,
-        cfg.bound,
         cfg.epochs
     )
 
@@ -113,10 +113,12 @@ def full_eval_dict(model, datasets, epoch):
         "train_loss": train_loss.item(),
         "val_loss": val_loss.item(),
         "test_loss": test_loss.item(),
+        **{f"{s}_viol": c.max().item() for s, c in
+           [("train", train_constraint), ("val", val_constraint), ("test", test_constraint)]},
     })
     return res_dict
 
-def train_ghost(model: FairnessClassifier, loader, datasets, solver, bound, epochs) -> pd.DataFrame:
+def train_ghost(model: FairnessClassifier, loader, datasets, solver, epochs) -> pd.DataFrame:
     history = []
     
     model.eval()
@@ -128,13 +130,12 @@ def train_ghost(model: FairnessClassifier, loader, datasets, solver, bound, epoc
         for step, (feat, sens, labels) in enumerate(loader):
 
             preds, c = model(feat, sens)
-            c -= bound
             loss = bce(preds, labels)
             info = solver.step(loss, c)
 
         # evaluate on validation set
         model.eval()
-        res_dict = full_eval_dict(model, datasets, 0)
+        res_dict = full_eval_dict(model, datasets, epoch)
         history.append(res_dict)
         model.train()
 
