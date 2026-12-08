@@ -5,17 +5,16 @@ from typing import Iterable, Optional
 
 from .balanced_batch_sampler import to_group_indices
 
-
-class ProportionalBatchSampler(Sampler):
+class ProportionalBatchSampler(Sampler[list[int]]):
     """
     A Sampler that yields batches whose group composition matches the groups' proportions in the data
     (stratified sampling). With group sizes`size_g`, total`T`and batch size`B`, group`g`contributes
-   `n_g ≈ B * size_g / T`samples to every batch: floors plus largest-remainder rounding so that`sum n_g = B`,
-    and every group gets at least one sample (taken from the largest group) so none vanishes from a batch.
+   `n_g ≈ B * size_g / T`samples to every batch, with`sum n_g = B`and`n_g >= 1`so no group vanishes from a
+    batch. Slots are allocated greedily to minimise the epoch length (Adams' apportionment method).
     Batches are shuffled, so samples of one group are NOT contiguous.
 
-    Each epoch draws one permutation per group, so no sample repeats within an epoch; the number of batches
-    is`min_g size_g // n_g`(about`T // B`).
+    An epoch lasts`max_g ceil(size_g / n_g)`batches (close to`T // B`), so every sample is seen at least once;
+    groups that run out are re-shuffled, so samples of oversampled (small) groups repeat within an epoch.
 
     Rounding makes the batch slightly mis-represent groups; the`group_weights`property
     (`B * size_g / (T * n_g)`, close to 1) corrects for it when passed as the`weight`argument of a
@@ -47,13 +46,11 @@ class ProportionalBatchSampler(Sampler):
             )
         self.batch_size = batch_size
 
-        # largest-remainder rounding of the proportional shares
-        share = batch_size * self._group_sizes / self._group_sizes.sum()
-        n = np.floor(share).astype(int)
-        n[np.argsort(n - share)[: batch_size - n.sum()]] += 1
-        for g in np.flatnonzero(n == 0):
-            n[np.argmax(n)] -= 1
-            n[g] = 1
+        # every group gets 1 slot; each extra slot goes to the group needing the most batches to be covered,
+        # which minimises the epoch length max_g ceil(size_g / n_g), hence the repeats len * B - T within an epoch
+        n = np.ones(n_groups, dtype=int)
+        while sum(n) < batch_size:
+            n[np.argmax(self._group_sizes / n)] += 1
         self._n_per_group = n
 
         self.generator = generator
@@ -63,17 +60,21 @@ class ProportionalBatchSampler(Sampler):
         return torch.randperm(size, generator=self.generator, device=self._device).tolist()
 
     def __iter__(self):
-        perms = [self._randperm(size) for size in self._group_sizes]
-        for b in range(len(self)):
+        # groups that run out are re-shuffled, so small groups repeat within an epoch
+        perms = [
+            sum((self._randperm(N_g) for _ in range(int(np.ceil(len(self) * n_g / N_g)))), [])
+            for N_g, n_g in zip(self._group_sizes, self._n_per_group)
+        ]
+        for batch in range(len(self)):
             batch = [
                 self._group_indices[g][i]
-                for g, n in enumerate(self._n_per_group)
-                for i in perms[g][b * n : (b + 1) * n]
+                for g, n_g in enumerate(self._n_per_group)
+                for i in perms[g][batch * n_g : (batch + 1) * n_g]
             ]
             yield [batch[i] for i in self._randperm(len(batch))]
 
     def __len__(self):
-        return int(min(self._group_sizes // self._n_per_group))
+        return int(max(np.ceil(self._group_sizes / self._n_per_group)))
 
     @property
     def group_weights(self) -> torch.Tensor:
