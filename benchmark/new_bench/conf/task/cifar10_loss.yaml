@@ -1,8 +1,0 @@
-name: cifar10
-batch_size: 40
-model: conv
-loss: ce
-constraint:
-  kind: LossPairwise
-  bound: 0.1
-  loss: CrossEntropyLoss
