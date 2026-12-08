@@ -23,6 +23,25 @@ class TestProportionalBatchSampler(unittest.TestCase):
         flat = [i for b in batches for i in b]
         self.assertEqual(len(set(flat)), len(flat))
 
+    def test_large_group_fully_covered(self):
+        # n = [1, 9]: tiny group would end the epoch after 5 batches; instead it is re-shuffled
+        groups = [list(range(5)), list(range(5, 1000))]
+        sampler = ProportionalBatchSampler(group_indices=groups, batch_size=10)
+        batches = list(sampler)
+        self.assertEqual(len(batches), len(sampler))
+        self.assertEqual(len(sampler), 111)
+        self.assertTrue(all(len(b) == 10 for b in batches))
+        self.assertTrue(set(groups[1]) <= {i for b in batches for i in b})
+
+    def test_epoch_length_minimised(self):
+        # income FL+CA SEX x MAR sizes: largest-remainder gave the 2033-group 1 slot -> 2033 batches
+        sizes = [51398, 860, 7578, 1392, 31252, 41580, 2482, 11122, 2033, 27057]
+        starts = [sum(sizes[:g]) for g in range(len(sizes))]
+        groups = [range(s, s + n) for s, n in zip(starts, sizes)]
+        sampler = ProportionalBatchSampler(group_indices=groups, batch_size=128)
+        self.assertEqual(sampler._n_per_group.sum(), 128)
+        self.assertEqual(len(sampler), 1425)
+
     def test_rounding_sums_to_batch_size_and_keeps_tiny_group(self):
         # shares 0.07, 2.93, 4.0 at batch size 7: tiny group still gets 1
         groups = [list(range(1)), list(range(1, 43)), list(range(43, 100))]

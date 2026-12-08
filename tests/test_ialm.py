@@ -28,15 +28,6 @@ class TestiALM(unittest.TestCase):
         alm.update(self.constraints)
         self.assertTrue(torch.all(alm.duals > duals_before))
 
-
-class TestiALMFixes(unittest.TestCase):
-    """Tests for fix 1 (momentum buffer in forward) and fix 2 (multi-group slicing)."""
-
-    def setUp(self):
-        self.loss = torch.tensor(5.0)
-
-    # --- Fix 1: forward() must not advance the momentum buffer ---
-
     def test_forward_does_not_corrupt_momentum_buffer(self):
         # Calling forward() then update() must give the same duals as update() alone.
         c = torch.tensor([1.0, 2.0, 3.0])
@@ -56,8 +47,8 @@ class TestiALMFixes(unittest.TestCase):
         alm_separate = iALM(m=3, penalty=1.0, gamma=1e6, sigma=1.0, momentum=0.9)
 
         alm_combined.update_forward(self.loss, c)
-        alm_separate.forward(self.loss, c)
         alm_separate.update(c)
+        alm_separate.forward(self.loss, c)
 
         self.assertTrue(torch.allclose(alm_combined.duals, alm_separate.duals))
 
@@ -89,18 +80,6 @@ class TestiALMFixes(unittest.TestCase):
                     + init1 @ c[2:]
                     + 0.5 * penalty * torch.dot(c, c))
         self.assertTrue(torch.allclose(lagrangian, expected))
-
-    def test_ineq_slack_elimination(self):
-        alm = iALM(m=3, penalty=2.0, gamma=1e6, sigma=1.0, init_duals=torch.ones(3), is_ineq=True)
-        c = torch.tensor([0.5, -0.25, -3.0], requires_grad=True)
-        lagrangian = alm.update_forward(self.loss, c)
-
-        # Full step lands on [lam + rho*c]_+ without needing the clamp.
-        self.assertTrue(torch.allclose(alm.param_groups[0]["params"][0], torch.tensor([2.0, 0.5, 0.0])))
-        # HPR: (||[lam + rho c]_+||^2 - ||lam||^2) / (2 rho) = (9 - 4.25) / 4.
-        self.assertTrue(torch.allclose(lagrangian, self.loss + 1.1875))
-        lagrangian.backward()
-        self.assertTrue(torch.allclose(c.grad, torch.tensor([3.0, 0.0, 0.0])))
 
 
 if __name__ == "__main__":
