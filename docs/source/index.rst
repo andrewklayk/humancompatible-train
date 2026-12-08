@@ -74,10 +74,11 @@ The library keeps the PyTorch workflow you already have and handles the multipli
       Dual optimizers sit next to any ``torch.optim`` optimizer. Compute the
       Lagrangian, call ``backward()``, and step as usual.
 
-   .. grid-item-card:: :octicon:`arrow-switch;1.5em` Interchangeable methods
+   .. grid-item-card:: :octicon:`arrow-switch;1.5em` Interchangeable and extensible
 
       ``ALM``, ``iALM``, ``PBM`` and ``nuPI`` share one interface, so comparing
-      algorithms means changing a single line.
+      algorithms means changing a single line. A new method only needs
+      :doc:`two methods overridden <tutorials/custom_algorithms>`.
 
    .. grid-item-card:: :octicon:`pulse;1.5em` Built for mini-batch constraints
 
@@ -191,6 +192,16 @@ Start from a tutorial in the docs, or open one of the notebooks in the repositor
       .. card-footer::
 
          Notebook :octicon:`link-external`
+
+   .. grid-item-card:: Your own dual optimizer
+      :link: tutorials/custom_algorithms
+      :link-type: doc
+
+      Implement a new primal-dual method by subclassing ``DualOptimizer``.
+
+      .. card-footer::
+
+         Tutorial :octicon:`arrow-right`
 
 
 Citing

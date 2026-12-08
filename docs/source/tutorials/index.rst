@@ -1,9 +1,12 @@
 Tutorials
 =========
 
-Step-by-step guides, from the theory behind constrained training to complete,
-runnable examples. Each tutorial is a notebook you can also run locally after
-``pip install "humancompatible-train[examples]"``.
+Guides to the theory and the main APIs, and complete examples you can run. The
+example notebooks need a few extra packages for data and plotting:
+
+.. code-block:: bash
+
+   pip install "humancompatible-train[examples]"
 
 .. grid:: 1 2 2 2
    :gutter: 3
