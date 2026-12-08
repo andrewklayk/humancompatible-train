@@ -22,6 +22,7 @@ paper/multirun/
 *.pt
 *.pdf
 *.svg
+!docs/source/_static/*.svg
 *.jpg
 *.png
 docs/source/tutorials/*.ipynb

@@ -11,7 +11,7 @@ GitHub Issues
 
 For bug reports and feature requests, please open an issue on the GitHub repository:
 
-https://github.com/humancompatible-train
+https://github.com/humancompatible/train
 
 When reporting an issue, please include:
 
@@ -48,6 +48,11 @@ We welcome contributions! If you'd like to contribute:
 Additional Resources
 ~~~~~~~~~~~~~~~~~~~~
 
-- Project Homepage: https://github.com/humancompatible-train
+- Project Homepage: https://github.com/humancompatible/train
 - Documentation: https://humancompatible-train.readthedocs.io
-- Issue Tracker: https://github.com/humancompatible-train/issues
+- Issue Tracker: https://github.com/humancompatible/train/issues
+
+.. toctree::
+   :hidden:
+
+   troubleshooting

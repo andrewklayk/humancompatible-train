@@ -24,8 +24,8 @@ To install the development version from source:
 
 .. code-block:: bash
 
-   git clone https://github.com/humancompatible-train.git
-   cd humancompatible-train
+   git clone https://github.com/humancompatible/train.git
+   cd train
    pip install -e .
 
 Optional Dependencies

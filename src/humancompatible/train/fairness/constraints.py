@@ -8,7 +8,7 @@ one of two ways (``mode``):
 - ``"overall"``: :math:`s - s_g` for every group :math:`g`, i.e. :math:`k` values, where
   :math:`s` is the statistic over the whole batch (groups ignored).
   ``ratio=True`` gives the relative gap :math:`1 - s_g / s` instead.
-  One-sided: only groups *below* the batch value are penalized (:func:`loss_gap`:
+  One-sided: only groups *below* the batch value are penalized (:func:`loss_parity`:
   *above*, since lower loss is better), unless ``absolute=True``.
 
 Pairwise gaps come with both signs, so bounding all of them by :math:`\\epsilon` is the
