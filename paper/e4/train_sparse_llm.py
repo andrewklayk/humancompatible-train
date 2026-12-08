@@ -331,7 +331,7 @@ def default_params(method="spbm"):
 
     elif method == "iALM":
         params["iALM"] = {         
-            "rho": 1.0,
+            "penalty": 1.0,
             "sigma": 1.0,
             "gamma": 0.1,
             "init_duals": 0.001,    

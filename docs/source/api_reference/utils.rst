@@ -1,8 +1,8 @@
-Utils
-=====
+Fairness Utilities
+==================
 
 .. toctree::
    :titlesonly:
-   :glob:
-   
-   utils/*
+
+   utils/constraints
+   utils/sampler

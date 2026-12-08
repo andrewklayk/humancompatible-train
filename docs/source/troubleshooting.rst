@@ -12,7 +12,7 @@ Installation Issues
 Solution:
    1. Verify installation: ``pip list | grep humancompatible-train``
    2. Reinstall the package: ``pip install --upgrade humancompatible-train``
-   3. Check your Python version: ``python --version`` (requires Python 3.8+)
+   3. Check your Python version: ``python --version`` (requires Python 3.11+)
 
 **Problem: "Permission denied" during installation**
 
@@ -62,7 +62,7 @@ Getting More Help
 If you can't find a solution here:
 
 1. Check the :doc:`support` page for contact information
-2. Review the :doc:`API Reference <examples/api_reference>` for function signatures
+2. Review the :doc:`API Reference <api_reference/index>` for function signatures
 3. Open an issue on the GitHub repository
 4. Consult the project's issue tracker for similar problems
 
@@ -71,7 +71,7 @@ FAQ
 
 **Q: Which Python versions are supported?**
 
-A: Python 3.8 and higher. We recommend using Python 3.9 or later.
+A: Python 3.11 and higher.
 
 .. **Q: Can I use my custom model architecture?**
 

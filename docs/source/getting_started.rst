@@ -40,7 +40,7 @@ This is an abstract code sample; you can find runnable examples in the :doc:`tut
 
 .. note::
 
-   For detailed examples (including inequality constraints), see the :doc:`tutorials/basic_usage` and :doc:`tutorials/inequality_constraints` sections.
+   For a complete, runnable example with an inequality constraint, see the :doc:`tutorials/basic_usage` tutorial.
 
 Next Steps
 ----------
