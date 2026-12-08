@@ -1,0 +1,178 @@
+Fairness Constraints and Samplers
+=================================
+
+Fairness-constrained training is one of the most common uses of constrained machine
+learning. The ``humancompatible.train.fairness`` subpackage provides ready-made
+constraint functions and batch samplers for it.
+
+Fairness constraints
+--------------------
+
+Three popular fairness formulations are implemented in
+``humancompatible.train.fairness``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 40 34
+
+   * - Function
+     - Equalizes across groups
+     - Inputs
+   * - :func:`~humancompatible.train.fairness.constraints.demographic_parity`
+     - Positive rate :math:`P(\hat Y = 1 \mid g)`
+     - Predicted probabilities, groups
+   * - :func:`~humancompatible.train.fairness.constraints.equalized_odds`
+     - True-positive and false-positive rates
+     - Predicted probabilities, groups, labels
+   * - :func:`~humancompatible.train.fairness.constraints.loss_parity`
+     - Mean loss
+     - Per-sample losses, groups
+
+The API is inspired by `fairret <https://github.com/aida-ugent/fairret>`__. Group
+membership is a one-hot tensor of shape ``(n, k)`` for ``k`` groups. Predictions are
+probabilities of the positive class; ``loss_parity`` takes per-sample losses instead,
+for example from a criterion with ``reduction="none"``.
+
+What the functions return
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Each function computes a statistic :math:`s_g` for every group :math:`g` (positive
+rate, true- and false-positive rates, or mean loss) and, in ``"overall"`` mode, the
+same statistic :math:`s` over the whole batch. It returns a vector of gaps, shaped for a
+dual optimizer with ``is_ineq=True``: a constraint is satisfied when its value is
+:math:`\le 0`.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 36 38 26
+
+   * - Arguments
+     - Values
+     - Number of values
+   * - ``mode="pairwise"`` (default)
+     - :math:`s_i - s_j` for every ordered pair :math:`i \neq j`
+     - :math:`k(k-1)`
+   * - ``mode="pairwise", absolute=True``
+     - :math:`|s_i - s_j|` for every pair :math:`i < j`
+     - :math:`k(k-1)/2`
+   * - ``mode="overall"``
+     - :math:`s - s_g` for every group
+     - :math:`k`
+   * - ``mode="overall", ratio=True``
+     - :math:`1 - s_g / s` for every group
+     - :math:`k`
+
+- **Pairwise gaps** come with both signs, so bounding all of them by :math:`\epsilon`
+  bounds :math:`|s_i - s_j|` while each constraint stays smooth. ``absolute=True``
+  halves the number of constraints, but each one is nonsmooth at 0.
+- **Overall mode is one-sided**: it penalizes only groups whose rate is below the
+  batch rate. ``loss_parity`` flips the sign (:math:`s_g - s`, or :math:`s_g / s - 1`
+  with ``ratio=True``), since a lower loss is better. Add ``absolute=True`` for a
+  two-sided constraint.
+- **The ratio** is only available in overall mode. It is more comparable across
+  datasets whose overall rate differs, but because it is non-linear, its mini-batch
+  estimate is biased.
+- **equalized_odds** returns the true-positive-rate gaps followed by the
+  false-positive-rate gaps, so twice as many values.
+- **bound** is subtracted from every gap, so ``bound=0.05`` allows each gap to be at
+  most 0.05.
+- **Absent groups**: if a group has no samples in the batch (for ``equalized_odds``,
+  no samples with the relevant label), every gap involving it is 0. This means "no
+  evidence" rather than a spurious violation, and it reads as satisfied.
+
+Example
+~~~~~~~
+
+Train under demographic parity with three groups, allowing each positive-rate gap to
+be at most 0.05:
+
+.. code-block:: python
+
+   from humancompatible.train.dual_optim import ALM
+   from humancompatible.train.fairness import demographic_parity
+
+   k = 3  # number of groups
+   # one multiplier per pairwise gap
+   dual = ALM(m=k * (k - 1), lr=0.01, is_ineq=True)
+
+   for x, sens, y in loader:  # sens: one-hot, shape (n, k)
+       optimizer.zero_grad()
+       logit = model(x)
+       loss = criterion(logit, y)
+       gaps = demographic_parity(logit.sigmoid(), sens, bound=0.05)
+       dual.update_forward(loss, gaps).backward()
+       optimizer.step()
+
+For ``loss_parity``, compute per-sample losses and average them for the objective:
+
+.. code-block:: python
+
+   import torch.nn.functional as F
+   from humancompatible.train.fairness import loss_parity
+
+   per_sample = F.binary_cross_entropy_with_logits(logit, y, reduction="none")
+   loss = per_sample.mean()
+   gaps = loss_parity(per_sample, sens, mode="overall", bound=0.02)   # k values
+
+Batch samplers
+--------------
+
+In a random mini-batch, small groups may have few samples or none, which makes their
+constraint estimates noisy or zero. ``humancompatible.train.fairness.utils`` provides
+two samplers that control the group composition of each batch. Both yield whole
+batches, so pass them to a ``DataLoader`` as ``batch_sampler=``, not ``sampler=``.
+
+BalancedBatchSampler
+~~~~~~~~~~~~~~~~~~~~
+
+:class:`~humancompatible.train.fairness.utils.BalancedBatchSampler` puts the same
+number of samples from each group, ``batch_size // k``, in every batch. The batch size
+must be divisible by ``k``, and every group needs at least that many samples.
+
+- **By default the larger groups are undersampled**: the epoch ends when the smallest
+  group runs out.
+- **Groups in** ``extend_groups`` (or every group, with ``True``) **are oversampled**
+  instead: their samples are reused evenly across batches, never twice in one batch,
+  so the epoch lasts as long as the largest group allows.
+
+.. code-block:: python
+
+   from torch.utils.data import DataLoader
+   from humancompatible.train.fairness.utils import BalancedBatchSampler
+
+   sampler = BalancedBatchSampler(
+       group_onehot=sens, batch_size=48, extend_groups=True
+   )
+   # with 3 groups, every batch holds 16 samples of each
+   loader = DataLoader(dataset, batch_sampler=sampler)
+
+Equal group sizes over-represent small groups relative to the data. To recover an
+unbiased estimate of the population loss, weight each sample by its group's entry in
+``sampler.group_weights``:
+
+.. code-block:: python
+
+   # per-sample weight, shape (n, 1)
+   weight = (sens @ sampler.group_weights).unsqueeze(1)
+   loss = F.binary_cross_entropy_with_logits(logit, y, weight=weight)
+
+ProportionalBatchSampler
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+:class:`~humancompatible.train.fairness.utils.ProportionalBatchSampler` draws
+stratified batches: each batch has approximately the dataset's group proportions, and
+at least one sample of every group, so no group disappears from a batch. An epoch is
+about ``len(dataset) // batch_size`` batches. Groups that run out are reshuffled, so
+samples of small groups can repeat within an epoch.
+
+.. code-block:: python
+
+   from humancompatible.train.fairness.utils import ProportionalBatchSampler
+
+   sampler = ProportionalBatchSampler(group_onehot=sens, batch_size=64)
+   loader = DataLoader(dataset, batch_sampler=sampler)
+
+Rounding makes each batch slightly misrepresent the group proportions;
+``sampler.group_weights`` (close to 1) corrects for it in the same way as above.
+
+See the :doc:`API reference <../api_reference/utils>` for all parameters.

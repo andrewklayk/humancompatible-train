@@ -35,7 +35,8 @@ extensions = [
 ]
 
 templates_path = ["_templates"]
-exclude_patterns = []
+# NonOpt is being removed from the package; its tutorial is kept out of the site.
+exclude_patterns = ["tutorials/nonopt_nonsmooth.md"]
 
 source_suffix = {
     ".rst": "restructuredtext",

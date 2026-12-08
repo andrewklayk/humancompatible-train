@@ -1,6 +1,8 @@
 Dual Optimizers
 ===============
 
+To implement your own method, see :doc:`../tutorials/custom_algorithms`.
+
 .. toctree::
    :titlesonly:
 

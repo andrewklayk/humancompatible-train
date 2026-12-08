@@ -10,21 +10,31 @@ The public API of ``humancompatible.train``, generated from the source docstring
       :link: dual_optimizers
       :link-type: doc
 
-      ``humancompatible.train.dual_optim``: Lagrangian-based multiplier updates
-      that pair with any PyTorch optimizer.
+      Lagrangian-based multiplier updates that pair with any PyTorch optimizer.
+
+      .. card-footer::
+
+         ``.dual_optim``
 
    .. grid-item-card:: :octicon:`git-branch;1.5em` SQP methods
       :link: sqp
       :link-type: doc
 
-      ``humancompatible.train.sqp``: stochastic ghost-penalty SQP and the
-      ``NonOpt`` nonsmooth solver.
+      Stochastic ghost-penalty sequential quadratic programming.
+
+      .. card-footer::
+
+         ``.sqp.ghost``
 
    .. grid-item-card:: :octicon:`law;1.5em` Fairness utilities
       :link: utils
       :link-type: doc
 
-      ``humancompatible.train.fairness``: fairness constraints and batch samplers.
+      Pre-implemented fairness constraints and group-aware batch samplers.
+
+      .. card-footer::
+
+         ``.fairness``
 
 .. toctree::
    :hidden:

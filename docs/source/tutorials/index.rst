@@ -20,17 +20,24 @@ runnable examples. Each tutorial is a notebook you can also run locally after
 
       Train a classifier under a demographic parity constraint with ``ALM``.
 
+   .. grid-item-card:: :octicon:`law;1.5em` Fairness constraints and samplers
+      :link: fairness
+      :link-type: doc
+
+      The pre-implemented fairness constraints, what they return, and batch
+      samplers that control group composition.
+
    .. grid-item-card:: :octicon:`git-branch;1.5em` Ghost-penalty SQP
       :link: ghost_sqp_fairness
       :link-type: doc
 
       Solve the same fairness problem with stochastic sequential quadratic programming.
 
-   .. grid-item-card:: :octicon:`graph;1.5em` Nonsmooth training with NonOpt
-      :link: nonopt_nonsmooth
+   .. grid-item-card:: :octicon:`tools;1.5em` Custom dual optimizers
+      :link: custom_algorithms
       :link-type: doc
 
-      Minimize nonsmooth, nonconvex objectives with a bundle method.
+      Implement your own primal-dual method by subclassing ``DualOptimizer``.
 
    .. grid-item-card:: :octicon:`light-bulb;1.5em` Tips and tricks
       :link: tips
@@ -44,6 +51,7 @@ runnable examples. Each tutorial is a notebook you can also run locally after
 
    Constrained Optimization Overview <copt_overview>
    Basic Usage: Fairness <basic_usage>
+   Fairness Constraints and Samplers <fairness>
    Ghost-Penalty SQP <ghost_sqp_fairness>
-   Nonsmooth Training with NonOpt <nonopt_nonsmooth>
+   Custom Dual Optimizers <custom_algorithms>
    Tips and Tricks <tips>

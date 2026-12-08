@@ -5,4 +5,3 @@ SQP Methods
    :titlesonly:
 
    sqp/ghost
-   sqp/nonopt

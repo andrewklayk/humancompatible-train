@@ -297,7 +297,7 @@ pre.hc-window-code {
   border: none;
   box-shadow: none;
   color: #d6dcf0;
-  font-size: 0.84rem;
+  font-size: 0.8rem;
   line-height: 1.7;
   overflow-x: auto;
 }
@@ -409,4 +409,14 @@ table.hc-table tbody tr:hover {
   .hc-hero div.hc-install pre {
     font-size: 0.8rem;
   }
+}
+
+/* Long identifiers inside cards wrap instead of overflowing. */
+.bd-content .sd-card code {
+  overflow-wrap: anywhere;
+}
+
+/* Center an incomplete last row of example cards. */
+.hc-examples .sd-row {
+  justify-content: center;
 }

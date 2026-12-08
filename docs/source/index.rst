@@ -38,18 +38,20 @@ humancompatible.train
             <div class="hc-window" aria-label="Example training loop">
               <div class="hc-window-bar"><i></i><i></i><i></i><span>train.py</span></div>
             <pre class="hc-window-code"><span class="k">from</span> humancompatible.train.dual_optim <span class="k">import</span> ALM
+            <span class="k">from</span> humancompatible.train.fairness <span class="k">import</span> demographic_parity
 
             optimizer = torch.optim.<span class="f">AdamW</span>(model.<span class="f">parameters</span>())
-            dual = <span class="f">ALM</span>(m=<span class="n">1</span>, lr=<span class="n">0.01</span>, is_ineq=<span class="k">True</span>)
+            <span class="c"># 2 groups &rarr; 2 pairwise gaps, one multiplier each</span>
+            dual = <span class="f">ALM</span>(m=<span class="n">2</span>, lr=<span class="n">0.01</span>, is_ineq=<span class="k">True</span>)
 
             <span class="k">for</span> x, group, y <span class="k">in</span> loader:
                 optimizer.<span class="f">zero_grad</span>()
                 logit = <span class="f">model</span>(x)
                 loss = <span class="f">criterion</span>(logit, y)
-                <span class="c"># demographic parity gap must stay below 0.05</span>
-                constraint = <span class="f">dp_gap</span>(logit, group) - <span class="n">0.05</span>
+                <span class="c"># group positive rates may differ by at most 0.05</span>
+                gaps = <span class="f">demographic_parity</span>(logit.<span class="f">sigmoid</span>(), group) - <span class="n">0.05</span>
 
-                <span class="hl">lagrangian = dual.<span class="f">update_forward</span>(loss, constraint)</span>
+                <span class="hl">lagrangian = dual.<span class="f">update_forward</span>(loss, gaps)</span>
                 <span class="hl">lagrangian.<span class="f">backward</span>()</span>      <span class="c"># instead of loss.backward()</span>
                 optimizer.<span class="f">step</span>()</pre>
             </div>
@@ -77,20 +79,22 @@ The library keeps the PyTorch workflow you already have and handles the multipli
       ``ALM``, ``iALM``, ``PBM`` and ``nuPI`` share one interface, so comparing
       algorithms means changing a single line.
 
-   .. grid-item-card:: :octicon:`pulse;1.5em` Built for stochastic constraints
+   .. grid-item-card:: :octicon:`pulse;1.5em` Built for mini-batch constraints
 
-      Designed for expectation constraints estimated on mini-batches, with
-      momentum and multiplier clipping to handle noise.
+      Constraints such as a fairness gap are expectations over the data, so each
+      mini-batch only gives a noisy estimate. The methods are designed for this
+      stochastic setting.
 
    .. grid-item-card:: :octicon:`git-branch;1.5em` Beyond Lagrangians
 
-      A stochastic ghost-penalty SQP solver and ``NonOpt``, a PyTorch port of a
-      bundle method for nonsmooth objectives.
+      ``GhostSQP`` applies stochastic sequential quadratic programming to
+      nonconvex problems with expectation inequality constraints.
 
-   .. grid-item-card:: :octicon:`law;1.5em` Fairness out of the box
+   .. grid-item-card:: :octicon:`law;1.5em` Pre-implemented fairness constraints
 
-      Demographic parity, equalized odds and loss parity constraints, plus
-      group-balanced and proportional batch samplers.
+      ``demographic_parity``, ``equalized_odds`` and ``loss_parity`` turn
+      predictions and group labels into constraint values for any number of
+      groups, ready to pass to a dual optimizer.
 
    .. grid-item-card:: :octicon:`server;1.5em` Distributed-ready
 
@@ -119,21 +123,15 @@ Each method is implemented from its paper and exposed through the same PyTorch-s
    * - Inexact augmented Lagrangian, adaptive step
      - :class:`~humancompatible.train.dual_optim.iALM`
      - `Comput. Optim. Appl. (2024) <https://doi.org/10.1007/s10589-023-00521-z>`__
-   * - Penalty-barrier method
+   * - Stochastic penalty-barrier method (SPBM)
      - :class:`~humancompatible.train.dual_optim.PBM`
-     -
+     - `arXiv:2605.18618 <https://arxiv.org/abs/2605.18618>`__
    * - PI-controlled multipliers
      - :class:`~humancompatible.train.dual_optim.nuPI`
      - `arXiv:2406.04558 <https://doi.org/10.48550/arXiv.2406.04558>`__
    * - Stochastic ghost-penalty SQP
      - :class:`~humancompatible.train.sqp.ghost.GhostSQP`
      - `arXiv:2307.02943 <https://arxiv.org/abs/2307.02943>`__
-   * - Nonsmooth bundle method (NonOpt)
-     - :class:`~humancompatible.train.sqp.NonOpt`
-     - `arXiv:2503.22826 <https://doi.org/10.48550/arXiv.2503.22826>`__
-   * - Moreau-envelope smoothing
-     - :class:`~humancompatible.train.dual_optim.MoreauEnvelope`
-     -
 
 
 Examples
@@ -162,16 +160,6 @@ Start from a tutorial in the docs, or open one of the notebooks in the repositor
       :link-type: doc
 
       The same fairness task solved with stochastic SQP instead of a dual optimizer.
-
-      .. card-footer::
-
-         Tutorial :octicon:`arrow-right`
-
-   .. grid-item-card:: Nonsmooth training
-      :link: tutorials/nonopt_nonsmooth
-      :link-type: doc
-
-      Minimize kinked, worst-case objectives full-batch with ``NonOpt``.
 
       .. card-footer::
 
@@ -210,7 +198,8 @@ Citing
 
 .. rst-class:: hc-lead
 
-If you use humancompatible.train in your research, please cite:
+If you use humancompatible.train in your research, please cite the benchmark paper,
+and the SPBM paper if you use ``PBM``:
 
 .. code-block:: bibtex
 
@@ -221,6 +210,16 @@ If you use humancompatible.train in your research, please cite:
                   Bareilles, Gilles and Mare{\v{c}}ek, Jakub},
      booktitle = {14th International Conference on Learning Representations},
      url       = {https://arxiv.org/abs/2507.04033},
+     year      = {2026}
+   }
+
+   @article{bosak2026stochastic,
+     title     = {Stochastic Penalty-Barrier Method for Constrained Machine Learning},
+     author    = {Bos{\'a}k, Adam and Kliachkin, Andrii and Bareilles, Gilles and
+                  Gehret, Allen and Shafiei, Allahkaram and Lep{\v{s}}ov{\'a}, Jana and
+                  Mare{\v{c}}ek, Jakub},
+     journal   = {arXiv preprint arXiv:2605.18618},
+     url       = {https://arxiv.org/abs/2605.18618},
      year      = {2026}
    }
 
