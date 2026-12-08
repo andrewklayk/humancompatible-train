@@ -2,7 +2,7 @@ import unittest
 
 import torch
 
-from humancompatible.train.fairness import demographic_parity, equalized_odds, loss_gap
+from humancompatible.train.fairness import demographic_parity, equalized_odds, loss_parity
 
 # 3 groups; group 2 is absent from the batch.
 # smooth positive rate = (0.9 + 0.7)/2 = 0.8, (0.2+0.4)/2 = 0.3, undefined; overall = 0.55
@@ -65,26 +65,26 @@ class TestRateConstraints(unittest.TestCase):
 class TestLossGap(unittest.TestCase):
     def test_loss_gap(self):
         loss = torch.tensor([1., 3, 2, 2])
-        c = loss_gap(loss, SENS)
+        c = loss_parity(loss, SENS)
         torch.testing.assert_close(c, torch.tensor([0., 0, 0, 0, 0, 0]))
-        c = loss_gap(torch.tensor([1., 3, 0, 0]), SENS)
+        c = loss_parity(torch.tensor([1., 3, 0, 0]), SENS)
         torch.testing.assert_close(c[[0, 2]], torch.tensor([2., -2]))
-        c = loss_gap(torch.tensor([0., 0, 1, 3]), SENS, absolute=True)
+        c = loss_parity(torch.tensor([0., 0, 1, 3]), SENS, absolute=True)
         torch.testing.assert_close(c, torch.tensor([2., 0, 0]))
 
     def test_loss_gap_overall(self):
         # group means 1, 3, absent -> batch mean is 2
         loss = torch.tensor([0., 2, 4, 2])
-        c = loss_gap(loss, SENS, mode="overall")
+        c = loss_parity(loss, SENS, mode="overall")
         torch.testing.assert_close(c, torch.tensor([-1., 1, 0]))
         # unequal group sizes: group means 8, 0; batch mean 2 (not their average 4)
         sens = torch.tensor([[1., 0, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]])
         loss = torch.tensor([8., 0, 0, 0])
-        torch.testing.assert_close(loss_gap(loss, sens, mode="overall"), torch.tensor([6., -2, 0]))
-        torch.testing.assert_close(loss_gap(loss, sens, mode="overall", ratio=True), torch.tensor([3., -1, 0]))
-        torch.testing.assert_close(loss_gap(loss, sens, mode="overall", absolute=True), torch.tensor([6., 2, 0]))
+        torch.testing.assert_close(loss_parity(loss, sens, mode="overall"), torch.tensor([6., -2, 0]))
+        torch.testing.assert_close(loss_parity(loss, sens, mode="overall", ratio=True), torch.tensor([3., -1, 0]))
+        torch.testing.assert_close(loss_parity(loss, sens, mode="overall", absolute=True), torch.tensor([6., 2, 0]))
         torch.testing.assert_close(
-            loss_gap(loss, sens, mode="overall", absolute=True, ratio=True), torch.tensor([3., 1, 0])
+            loss_parity(loss, sens, mode="overall", absolute=True, ratio=True), torch.tensor([3., 1, 0])
         )
 
 

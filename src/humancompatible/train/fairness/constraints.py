@@ -33,7 +33,7 @@ bound is subtracted.
 import torch
 from torch import Tensor
 
-__all__ = ["demographic_parity", "equalized_odds", "loss_gap"]
+__all__ = ["demographic_parity", "equalized_odds", "loss_parity"]
 
 
 def _group_means(x: Tensor, w: Tensor, sens: Tensor) -> tuple[Tensor, Tensor, Tensor]:
@@ -145,7 +145,7 @@ def equalized_odds(
     return torch.cat(gaps)
 
 
-def loss_gap(
+def loss_parity(
     loss: Tensor, sens: Tensor, bound: float = 0, mode: str = "pairwise", absolute: bool = False, ratio: bool = False
 ) -> Tensor:
     """Gaps in the mean loss :math:`l_g` of each group :math:`g`.
