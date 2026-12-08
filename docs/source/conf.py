@@ -110,7 +110,7 @@ html_context = {
     "github_repo": GITHUB_REPO,
     "github_version": "main",
     "doc_path": "docs/source",
-    "default_mode": "light",
+    "default_mode": "auto",
 }
 
 # The landing page is full width: no left navigation.
