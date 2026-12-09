@@ -13,14 +13,8 @@ import unittest
 import numpy as np
 import torch
 
-try:
-    import qpsolvers  # noqa: F401
-    from humancompatible.train.sqp.ghost import (GhostConfig, GhostSQP, TensorSampler, compute_kappa, direction,
-                                                 evaluate_oracle, n_params, solve_subproblem)
-
-    HAVE_GHOST = True
-except ImportError:  # pragma: no cover - optional [ghost] extra
-    HAVE_GHOST = False
+from humancompatible.train.sqp.ghost import (GhostConfig, GhostSQP, TensorSampler, compute_kappa, direction,
+                                             evaluate_oracle, n_params, solve_subproblem)
 
 
 def _problem(n=6, d=3, seed=0):
@@ -40,7 +34,6 @@ def _problem(n=6, d=3, seed=0):
     return net, objective_fn, [constraint_fn], TensorSampler(X, y)
 
 
-@unittest.skipUnless(HAVE_GHOST, "requires the [ghost] extra (qpsolvers, scipy)")
 class TestGhostSQPConstruction(unittest.TestCase):
     def test_default_rng_is_constructible(self):
         # Regression: this raised AttributeError from a misspelled default_rng.
@@ -60,7 +53,6 @@ class TestGhostSQPConstruction(unittest.TestCase):
         self.assertGreater(cfg.beta, cfg.rho)  # trust region > ghost radius
 
 
-@unittest.skipUnless(HAVE_GHOST, "requires the [ghost] extra (qpsolvers, scipy)")
 class TestGhostSQPStep(unittest.TestCase):
     def test_step_moves_the_parameters_and_reports_diagnostics(self):
         net, obj, cons, sampler = _problem()
@@ -85,7 +77,6 @@ class TestGhostSQPStep(unittest.TestCase):
         self.assertEqual(len(history), 3)
 
 
-@unittest.skipUnless(HAVE_GHOST, "requires the [ghost] extra (qpsolvers, scipy)")
 class TestVectorConstraint(unittest.TestCase):
     def test_vector_form_matches_list_form(self):
         torch.manual_seed(0)
@@ -105,7 +96,6 @@ class TestVectorConstraint(unittest.TestCase):
             np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-7)
 
 
-@unittest.skipUnless(HAVE_GHOST, "requires the [ghost] extra (qpsolvers, scipy)")
 class TestFrozenParams(unittest.TestCase):
     def test_frozen_layer_is_excluded(self):
         torch.manual_seed(0)
@@ -124,7 +114,6 @@ class TestFrozenParams(unittest.TestCase):
         self.assertTrue(torch.equal(net[0].weight, frozen))
 
 
-@unittest.skipUnless(HAVE_GHOST, "requires the [ghost] extra (qpsolvers, scipy)")
 class TestDirection(unittest.TestCase):
     def test_flags_come_from_cfg(self):
         net, obj, cons, sampler = _problem()
@@ -132,7 +121,6 @@ class TestDirection(unittest.TestCase):
         self.assertEqual(len(d), n_params(net))
 
 
-@unittest.skipUnless(HAVE_GHOST, "requires the [ghost] extra (qpsolvers, scipy)")
 class TestSubproblems(unittest.TestCase):
     def test_infeasible_qp_raises(self):
         # d0 <= -1 and -d0 <= -1: empty feasible set (dual is unbounded)

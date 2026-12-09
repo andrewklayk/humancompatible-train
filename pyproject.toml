@@ -8,6 +8,9 @@ version = "0.4.2.0"
 dependencies = [
     "torch",
     "numpy",
+    # GhostSQP solves a small QP (qpsolvers + OSQP) and an LP (scipy) at every step.
+    "qpsolvers[osqp]",
+    "scipy",
 ]
 requires-python = ">= 3.11"
 authors = [
@@ -49,7 +52,6 @@ benchmark = ["fairret", "matplotlib", "pandas", "folktables", "pot", "hydra-core
 # hydra/launcher=slurm` needs; the basic sweeper covers the local case with no plugin.
 # hydra-optuna-sweeper is deliberately absent: its 1.2.0 release requires optuna<3.0.0.
 paper = ["hydra-core", "omegaconf", "hydra-submitit-launcher"]
-ghost = ["qpsolvers[osqp]", "scipy"]
 fairness = ["fairret"]
 # Cross-validation against another library (paper/e0/e_cooper.py,
 # tests/test_cooper_parity.py). Pinned to a floor because E0e's claims are about
