@@ -2,13 +2,14 @@
 Tests for the shared DualOptimizer base class.
 
 Covers the behaviour introduced with the base class -- constraint-input
-normalization and validation, group names, declared bounds -- plus two defects
+normalization and validation, group names -- plus two defects
 that the per-class implementations shared and that centralising fixed.
 """
 
 import unittest
 
 import torch
+
 
 from humancompatible.train.dual_optim import ALM, PBM, iALM, nuPI
 from humancompatible.train.dual_optim.base import DualOptimizer
@@ -20,7 +21,7 @@ def _all_optimizers(m=5, **kw):
     """One instance of every dual optimizer, each with a single group of size m."""
     return [
         ALM(m=m, lr=0.1, **kw),
-        iALM(m=m, beta=1.0, sigma=1.0, gamma=1.0, **kw),
+        iALM(m=m, penalty=1.0, sigma=1.0, gamma=1.0, **kw),
         nuPI(m=m, nu=0.5, ki=0.1, kp=1.0, **kw),
         PBM(m=m, gamma_annealing=False, penalty_annealing=False, **kw),
     ]
@@ -32,8 +33,8 @@ def _two_group(cls):
         opt = ALM(m=2, lr=0.1)
         opt.add_constraint_group(m=3, lr=0.2, name="b")
     elif cls is iALM:
-        opt = iALM(m=2, beta=1.0, sigma=1.0, gamma=1.0)
-        opt.add_constraint_group(m=3, beta=1.0, sigma=1.0, gamma=1.0, name="b")
+        opt = iALM(m=2, penalty=1.0, sigma=1.0, gamma=1.0)
+        opt.add_constraint_group(m=3, penalty=1.0, sigma=1.0, gamma=1.0, name="b")
     elif cls is nuPI:
         opt = nuPI(m=2, nu=0.5, ki=0.1, kp=1.0)
         opt.add_constraint_group(m=3, nu=0.5, ki=0.1, kp=1.0, name="b")
@@ -42,6 +43,17 @@ def _two_group(cls):
         opt.add_constraint_group(m=3, name="b")
     opt.param_groups[0]["name"] = "a"
     return opt
+
+
+def _one_group(cls, **kw):
+    """A single-group optimizer of `cls` with unit step sizes."""
+    if cls is ALM:
+        return ALM(m=1, lr=1.0, **kw)
+    if cls is iALM:
+        return iALM(m=1, penalty=1.0, sigma=1.0, gamma=1e6, **kw)
+    if cls is nuPI:
+        return nuPI(m=1, nu=0.0, ki=1.0, kp=0.0, **kw)
+    return PBM(m=1, gamma_annealing=False, penalty_annealing=False, **kw)
 
 
 class TestInheritance(unittest.TestCase):
@@ -82,8 +94,8 @@ class TestGatherConstraints(unittest.TestCase):
         parts = [torch.tensor([1.0, 2.0]), torch.tensor([10.0, 20.0, 30.0])]
         for cls in (ALM, iALM, nuPI, PBM):
             a, b = _two_group(cls), _two_group(cls)
-            la = a.forward_update(LOSS, flat)
-            lb = b.forward_update(LOSS, parts)
+            la = a.update_forward(LOSS, flat)
+            lb = b.update_forward(LOSS, parts)
             self.assertTrue(torch.equal(la, lb), cls.__name__)
             self.assertTrue(torch.equal(a.duals, b.duals), cls.__name__)
 
@@ -92,8 +104,8 @@ class TestGatherConstraints(unittest.TestCase):
         mapping = {"b": torch.tensor([10.0, 20.0, 30.0]), "a": torch.tensor([1.0, 2.0])}
         for cls in (ALM, iALM, nuPI, PBM):
             a, b = _two_group(cls), _two_group(cls)
-            la = a.forward_update(LOSS, flat)
-            lb = b.forward_update(LOSS, mapping)
+            la = a.update_forward(LOSS, flat)
+            lb = b.update_forward(LOSS, mapping)
             self.assertTrue(torch.equal(la, lb), cls.__name__)
             self.assertTrue(torch.equal(a.duals, b.duals), cls.__name__)
 
@@ -145,34 +157,9 @@ class TestGatherConstraints(unittest.TestCase):
     def test_scalar_constraint_is_promoted(self):
         # ALM/iALM/nuPI promoted a 0-dim tensor; PBM did not and broke on one.
         for opt in _all_optimizers(m=1):
-            lagrangian = opt.forward_update(LOSS, torch.tensor(0.25))
+            lagrangian = opt.update_forward(LOSS, torch.tensor(0.25))
             self.assertEqual(lagrangian.shape, ())
             self.assertEqual(len(opt.duals), 1)
-
-
-class TestBoundsAndViolation(unittest.TestCase):
-    def test_no_bounds_declared(self):
-        opt = ALM(m=3, lr=0.1)
-        self.assertIsNone(opt.bounds)
-        # With no bounds, violation is just the largest constraint value.
-        self.assertEqual(opt.violation(torch.tensor([-1.0, 0.5, 0.2])).item(), 0.5)
-
-    def test_declared_bounds_shift_the_violation(self):
-        opt = ALM(m=2, lr=0.1)
-        opt.add_constraint_group(m=1, lr=0.1, bound=1.0)
-        self.assertTrue(torch.equal(opt.bounds, torch.tensor([0.0, 0.0, 1.0])))
-        # third constraint is 0.9 against a bound of 1.0 -> satisfied by 0.1
-        v = opt.violation(torch.tensor([-0.5, -0.2, 0.9]))
-        self.assertAlmostEqual(v.item(), -0.1, places=6)
-
-    def test_violation_accepts_every_input_form(self):
-        opt = _two_group(ALM)
-        flat = torch.tensor([1.0, 2.0, 10.0, 20.0, 30.0])
-        self.assertEqual(opt.violation(flat).item(), 30.0)
-        self.assertEqual(
-            opt.violation([torch.tensor([1.0, 2.0]), torch.tensor([10.0, 20.0, 30.0])]).item(),
-            30.0,
-        )
 
 
 class TestSharedDefectsFixed(unittest.TestCase):
@@ -245,10 +232,10 @@ class TestInequalityPenalty(unittest.TestCase):
         )
 
     def test_ialm_per_group_quadratic(self):
-        eq = iALM(m=2, beta=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=False)
-        ineq = iALM(m=2, beta=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=True)
+        eq = iALM(m=2, penalty=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=False)
+        ineq = iALM(m=2, penalty=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=True)
         self.assertAlmostEqual(eq.forward(self.LOSS, self.C).item(), 1.0 + 1.0 + 10.0, places=6)
-        self.assertAlmostEqual(ineq.forward(self.LOSS, self.C).item(), 1.0 + 1.0 + 9.0, places=6)
+        self.assertAlmostEqual(ineq.forward(self.LOSS, self.C).item(), 11.4375, places=6)
 
     def test_mixed_groups_are_treated_separately(self):
         opt = ALM(m=1, lr=0.1, penalty=2.0, init_duals=0.0, is_ineq=False)
@@ -264,12 +251,6 @@ class TestInequalityPenalty(unittest.TestCase):
         # d/dc [ y*c + (rho/2)c^2 ] = 0.5 + 2*3
         self.assertAlmostEqual(c.grad.item(), 6.5, places=6)
 
-    def test_equality_only_path_is_untouched(self):
-        # The fast path must return the argument itself, so the all-equality
-        # trajectories stay bit-exact.
-        opt = ALM(m=3, lr=0.1, penalty=1.0, is_ineq=False)
-        c = torch.tensor([1.0, -2.0, 3.0])
-        self.assertIs(opt._penalty_constraints(c), c)
 
     def test_penalty_zero_short_circuits(self):
         for opt in (
@@ -281,7 +262,14 @@ class TestInequalityPenalty(unittest.TestCase):
 
 
 class TestDistributedAvailableEverywhere(unittest.TestCase):
-    """Every dual optimizer accepts a process group, not just ALM."""
+    """Every dual optimizer accepts a process group."""
+
+    def setUp(self):
+        # The sentinel process group cannot answer get_world_size.
+        from unittest.mock import patch
+        p = patch("torch.distributed.get_world_size", return_value=1)
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_process_group_accepted_and_used(self):
         from unittest.mock import patch
@@ -294,7 +282,7 @@ class TestDistributedAvailableEverywhere(unittest.TestCase):
 
         for cls, kw in (
             (ALM, dict(lr=0.1)),
-            (iALM, dict(beta=1.0, sigma=1.0, gamma=1.0)),
+            (iALM, dict(penalty=1.0, sigma=1.0, gamma=1.0)),
             (nuPI, dict(nu=0.5, ki=0.1, kp=1.0)),
             (PBM, dict(gamma_annealing=False, penalty_annealing=False)),
         ):
@@ -315,9 +303,114 @@ class TestDistributedAvailableEverywhere(unittest.TestCase):
         opt = nuPI(m=3, nu=0.0, ki=0.1, kp=0.0, process_group=object())
         local = torch.tensor([1.0, 1.0, 1.0], requires_grad=True)
         with patch("torch.distributed.all_reduce", side_effect=lambda t, **kw: t.copy_(reduced)):
-            lagrangian = opt.forward_update(LOSS, local)
+            lagrangian = opt.update_forward(LOSS, local)
         expected = LOSS + opt.duals @ local
         self.assertTrue(torch.allclose(lagrangian, expected))
+
+
+class TestAddedGroupSettings(unittest.TestCase):
+    """Groups added later inherit the optimizer's settings, per group."""
+
+    def test_equality_group_after_inequality_group_can_go_negative(self):
+        # The first group's clipped lower bound (0) must not leak into an
+        # equality group added after it.
+        for cls in (ALM, iALM, nuPI):
+            opt = _one_group(cls, is_ineq=True)
+            opt.add_constraint_group(m=1, is_ineq=False)
+            opt.update(torch.tensor([-1.0, -1.0]))
+            self.assertEqual(opt.duals[0].item(), 0.0, cls.__name__)
+            self.assertLess(opt.duals[1].item(), 0.0, cls.__name__)
+
+    def test_added_group_follows_optimizer_device(self):
+        for cls in (ALM, iALM, nuPI, PBM):
+            opt = _one_group(cls, device="meta")
+            opt.add_constraint_group(m=1)
+            for group in opt.param_groups:
+                for t in group["params"]:
+                    self.assertEqual(t.device.type, "meta", cls.__name__)
+
+    def test_ialm_added_group_inherits_settings(self):
+        opt = iALM(m=1, penalty=0.05, sigma=1.5, gamma=2.0, momentum=0.9, is_ineq=True)
+        opt.add_constraint_group(m=1)
+        g = opt.param_groups[1]
+        self.assertAlmostEqual(g["penalty"].item(), 0.05, places=6)
+        self.assertAlmostEqual(g["sigma"].item(), 1.5, places=6)
+        self.assertAlmostEqual(g["gamma"].item(), 2.0, places=6)
+        self.assertEqual(g["momentum"], 0.9)
+        self.assertEqual(g["dampening"], 0.9)  # EMA, as for the first group
+        self.assertTrue(g["is_ineq"])
+
+    def test_nupi_added_group_inherits_is_ineq(self):
+        opt = nuPI(m=1, is_ineq=True)
+        opt.add_constraint_group(m=1)
+        self.assertTrue(opt.param_groups[1]["is_ineq"])
+
+
+class TestConstraintAndDualInputs(unittest.TestCase):
+    def test_column_vector_constraints_match_flat(self):
+        for cls in (ALM, iALM, nuPI, PBM):
+            a, b = _two_group(cls), _two_group(cls)
+            flat = torch.tensor([1.0, 2.0, 10.0, 20.0, 30.0])
+            la = a.update_forward(LOSS, flat)
+            lb = b.update_forward(LOSS, flat.reshape(-1, 1))
+            self.assertTrue(torch.equal(la, lb), cls.__name__)
+            self.assertTrue(torch.equal(a.duals, b.duals), cls.__name__)
+
+    def test_init_duals_tensor_is_copied(self):
+        init = torch.zeros(2)
+        opt = ALM(m=2, lr=1.0, init_duals=init)
+        opt.update(torch.ones(2))
+        self.assertTrue(torch.equal(init, torch.zeros(2)))
+        self.assertTrue(torch.equal(opt.duals, torch.ones(2)))
+
+    def test_list_of_tensors_keeps_the_graph(self):
+        w = torch.tensor([0.3, 0.2], requires_grad=True)
+        for form in ({"a": [2 * w[0], 2 * w[1]]}, [[2 * w[0], 2 * w[1]]]):
+            w.grad = None
+            opt = ALM(m=2, lr=0.1, init_duals=1.0, name="a")
+            opt.forward(torch.tensor(0.0), form).backward()
+            self.assertTrue(torch.equal(w.grad, torch.tensor([2.0, 2.0])))
+
+    def test_numpy_scalar_init_duals_keeps_default_dtype(self):
+        import numpy as np
+
+        opt = ALM(m=2, init_duals=np.float64(0.5))
+        self.assertEqual(opt.duals.dtype, torch.get_default_dtype())
+
+    def test_init_duals_length_mismatch_raises(self):
+        with self.assertRaises(ValueError):
+            ALM(m=5, init_duals=torch.zeros(3))
+
+    def test_init_duals_dtype_and_device_are_kept(self):
+        opt = ALM(m=2, init_duals=torch.zeros(2, dtype=torch.float64))
+        self.assertEqual(opt.duals.dtype, torch.float64)
+        loss, c = torch.tensor(1.0, dtype=torch.float64), torch.ones(2, dtype=torch.float64)
+        opt.update_forward(loss, c)  # used to fail on a Float/Double mismatch
+        opt = ALM(m=2, init_duals=torch.zeros(2), device="meta")
+        self.assertEqual(opt.duals.device.type, "meta")
+
+
+class TestGroupNames(unittest.TestCase):
+    def test_first_group_can_be_named(self):
+        for cls in (ALM, iALM, nuPI, PBM):
+            opt = _one_group(cls, name="first")
+            opt.add_constraint_group(m=2, name="second")
+            self.assertEqual(opt.names, ["first", "second"], cls.__name__)
+            opt.update({"second": torch.zeros(2), "first": torch.zeros(1)})
+
+    def test_duals_by_group_returns_live_tensors(self):
+        opt = ALM(m=1, lr=1.0, name="a")
+        opt.add_constraint_group(m=2, name="b")
+        opt.update(torch.tensor([1.0, 2.0, 3.0]))
+        by_group = opt.duals_by_group
+        self.assertEqual(list(by_group), ["a", "b"])
+        self.assertTrue(torch.equal(by_group["b"], torch.tensor([2.0, 3.0])))
+        by_group["a"].fill_(7.0)
+        self.assertEqual(opt.duals[0].item(), 7.0)
+
+    def test_duplicate_group_name_raises(self):
+        with self.assertRaises(ValueError):
+            ALM(m=1, name="group1").add_constraint_group(m=1)
 
 
 if __name__ == "__main__":

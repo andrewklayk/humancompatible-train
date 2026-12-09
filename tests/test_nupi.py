@@ -49,12 +49,12 @@ class TestnuPIFixes(unittest.TestCase):
 
         self.assertTrue(torch.allclose(opt_direct.duals, opt_via_forward.duals))
 
-    def test_forward_update_and_separate_forward_update_agree(self):
+    def test_update_forward_and_separate_update_forward_agree(self):
         c = torch.tensor([1.0, 2.0, 3.0])
         opt_combined = nuPI(m=3, nu=0.9, ki=0.01, kp=0.05)
         opt_separate = nuPI(m=3, nu=0.9, ki=0.01, kp=0.05)
 
-        opt_combined.forward_update(self.loss, c)
+        opt_combined.update_forward(self.loss, c)
         opt_separate.forward(self.loss, c)
         opt_separate.update(c)
 
@@ -87,12 +87,12 @@ class TestnuPIFixes(unittest.TestCase):
                     + init1 @ c[2:])
         self.assertTrue(torch.allclose(lagrangian, expected))
 
-    def test_multi_group_forward_update_slices_correctly(self):
+    def test_multi_group_update_forward_slices_correctly(self):
         opt = nuPI(m=2, nu=0.9, ki=0.1, kp=0.0)
         opt.add_constraint_group(m=3, nu=0.9, ki=0.2, kp=0.0)
 
         c = torch.tensor([1.0, 2.0, 10.0, 20.0, 30.0])
-        opt.forward_update(self.loss, c)
+        opt.update_forward(self.loss, c)
 
         self.assertTrue(torch.allclose(opt.param_groups[0]["params"][0], 0.1 * c[:2]))
         self.assertTrue(torch.allclose(opt.param_groups[1]["params"][0], 0.2 * c[2:]))
@@ -115,16 +115,15 @@ class TestnuPIFirstStep(unittest.TestCase):
     def test_second_step_uses_general_formula(self):
         # After the first step, the t≥1 formula must kick in.
         # With ki=0.1, kp=0.5, nu=0.9 and the same c both steps:
-        #   step 1: θ₁ = ki*c,  ξ₁ = (1-nu)*c = 0.1*c
-        #   step 2: θ₂ = θ₁ + (ki + kp*(1-nu))*c - kp*(1-nu)*ξ₁
+        #   step 1: θ₁ = ki*c,  buffer stays at ξ₀ = 0
+        #   step 2: θ₂ = θ₁ + (ki + kp*(1-nu))*c - kp*(1-nu)*ξ₀
         c = torch.tensor([1.0, 2.0, 3.0])
         ki, kp, nu = 0.1, 0.5, 0.9
         opt = nuPI(m=3, nu=nu, ki=ki, kp=kp)
         opt.update(c)   # step 1
         theta1 = opt.duals.clone()  # = ki*c
-        xi1 = (1 - nu) * c          # buffer after step 1
         opt.update(c)   # step 2
-        expected = theta1 + (ki + kp * (1 - nu)) * c - kp * (1 - nu) * xi1
+        expected = theta1 + (ki + kp * (1 - nu)) * c
         self.assertTrue(torch.allclose(opt.duals, expected))
 
     def test_initialized_flag_set_after_first_update(self):

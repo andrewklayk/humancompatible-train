@@ -2,7 +2,7 @@
 Guards the E0e claim that ``ALM(penalty=0)`` is Cooper's projected GDA.
 
 E0e establishes the correspondence at length; this keeps it from rotting
-silently. The pairing is the part worth pinning: our ``forward_update`` builds
+silently. The pairing is the part worth pinning: our ``update_forward`` builds
 the surrogate from *post-update* multipliers, so it matches Cooper's
 ``AlternatingDualPrimalOptimizer``, while the split
 ``forward``/``backward``/``update`` idiom matches ``SimultaneousOptimizer``. A
@@ -99,7 +99,7 @@ def _run(fused, cooper_class):
         loss, c = _objective(x_ours), _constraints(x_ours)
         primal.zero_grad()
         if fused:
-            dual.forward_update(loss, c).backward()
+            dual.update_forward(loss, c).backward()
             primal.step()
         else:
             dual.forward(loss, c).backward()
@@ -122,7 +122,7 @@ class TestCooperParity(unittest.TestCase):
     def tearDown(self):
         torch.set_default_dtype(self._default_dtype)
 
-    def test_forward_update_matches_alternating_dual_primal(self):
+    def test_update_forward_matches_alternating_dual_primal(self):
         x_a, y_a, x_b, y_b = _run(True,
                                   cooper.optim.AlternatingDualPrimalOptimizer)
         # Bitwise: both execute add_(c, alpha=lr) followed by a projection at 0.

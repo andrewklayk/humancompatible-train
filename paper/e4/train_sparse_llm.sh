@@ -1,6 +1,5 @@
 #!/bin/bash
 #SBATCH --job-name=sparse_llm_train
-#SBATCH --error=./results/logs/sparse_llm_train_%A_%a.err
 #SBATCH --output=./results/logs/sparse_llm_train_%A_%a.out
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
@@ -14,7 +13,7 @@
 #   bash train_sparse_llm.sh                       # grid.txt x seeds 0 1 2
 #   GRID=my_grid.txt SEEDS="0" bash train_sparse_llm.sh   # override either
 # Each non-comment line of $GRID is the argument list for train_sparse_llm.py (no spaces inside values).
-# `sbatch train_sparse_llm.sh` alone runs the first grid line with the first seed.
+# `sbatch train_sparse_llm.sh` runs the script
 # Results land in results/runs/<model>_<method>_seed<s>_<config hash>/{metrics.csv,params.json}.
 
 # set  the grid and seeds variables

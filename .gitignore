@@ -1,6 +1,7 @@
 # --- Project ---
 # Data, models, run outputs
 data/
+!paper/e1_fairness/conf/data/
 outputs/
 .hydra
 selection
@@ -21,6 +22,7 @@ paper/multirun/
 *.pt
 *.pdf
 *.svg
+!docs/source/_static/*.svg
 *.jpg
 *.png
 docs/source/tutorials/*.ipynb

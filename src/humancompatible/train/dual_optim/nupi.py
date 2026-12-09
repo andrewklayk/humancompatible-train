@@ -10,24 +10,26 @@ from .base import DualOptimizer
 
 
 class nuPI(DualOptimizer):
-    
     def __init__(
         self,
         m: int = None,
-        nu: float = 0.01,
+        nu: float = 0.99,
         init_duals: float | Tensor = None,
         *,
         dual_range: Tuple[float, float] = (-100.0, 100.0),
-        ki: float = 0.01,
+        ki: float = 0.1,
         kp: float = 1.0,
         is_ineq: bool = False,
         device=None,
         process_group: Optional[dist.ProcessGroup] = None,
+        name: Optional[str] = None,
     ) -> None:
 
         params, settings = self._make_group(
             m, nu, ki, kp, init_duals, dual_range, is_ineq, device
         )
+        if name is not None:
+            settings["name"] = name
         super().__init__(
             [{"params": params, **settings}],
             self._scalar_defaults(settings),
@@ -46,9 +48,7 @@ class nuPI(DualOptimizer):
         is_ineq: bool = None,
         device=None,
     ):
-        duals, settings = cls._base_group(
-            m, init_duals, dual_range, is_ineq, device
-        )
+        duals, settings = cls._base_group(m, init_duals, dual_range, is_ineq, device)
         settings.update(
             {
                 "nu": nu,
@@ -72,11 +72,10 @@ class nuPI(DualOptimizer):
         kp: float = None,
         init_duals: Tensor = None,
         dual_range: tuple[float, float] = None,
-        is_ineq: bool = False,
-        device = None,
+        is_ineq: bool = None,
+        device=None,
         *,
         name: str = None,
-        bound: float = None,
     ) -> None:
         """
         Allows to add a group of dual variables with separate initial values and learning rates.
@@ -97,25 +96,29 @@ class nuPI(DualOptimizer):
         :type is_ineq: bool
         :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
         :type name: str
-        :param bound: Right-hand side of this group's constraints, if any. Only used by :meth:`violation`.
-        :type bound: float
+        :param device: Device for the new dual variables. Defaults to the device of the first group.
+        :type device: torch.device, optional
 
         .. note::
             Parameters here will default to values set when initializing the dual optimizer.
 
         """
+        d = self.defaults
+        if is_ineq is None:
+            is_ineq = d["is_ineq"]
+        if dual_range is None:
+            dual_range = d.get("dual_range")
+        if device is None:
+            device = self._device
+
         params, settings = self._make_group(
             m, nu, ki, kp, init_duals, dual_range, is_ineq, device
         )
-        if bound is not None:
-            settings["bound"] = bound
         if name is not None:
             settings["name"] = name
         self.add_param_group({"params": params, **settings})
 
-    # ------------------------------------------------------------------ #
-    # hooks
-    # ------------------------------------------------------------------ #
+    ##### method #####
 
     def _dual_update(self, group: dict[str, Any], c: Tensor) -> None:
         duals = group["params"][0]
@@ -126,23 +129,19 @@ class nuPI(DualOptimizer):
         if not group.get("_momentum_initialized", False):
             # t=0: lambda_1 = lambda_0 + ki*c_0 + kp*xi_0  (paper Lemma 2, eq. 15a)
             duals.add_(c, alpha=ki).add_(buffer, alpha=kp)
-            group["_momentum_initialized"] = True
         else:
             # t>=1: general recursion (paper Lemma 2, eq. 15c)
             _update_duals(duals, buffer, c, group["nu"], ki, kp)
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
-        # The controller's recursion consumes xi_t and only then advances it, so
-        # the buffer update must follow the dual step (and its clamp).
-        _update_c_buffers(c, group["nu"], group["momentum_buffer"])
+        if group.get("_momentum_initialized", False):
+            _update_c_buffers(c, group["nu"], group["momentum_buffer"])
+        group["_momentum_initialized"] = True
 
     def _add_constraint_contributions(
         self, lagrangian: Tensor, group: dict[str, Any], snapshot: Any, c: Tensor
     ) -> None:
         lagrangian.add_(snapshot @ c)
-
-    def _add_global_terms(self, lagrangian: Tensor, constraints: Tensor) -> None:
-        return
 
 
 def _update_c_buffers(
@@ -150,24 +149,17 @@ def _update_c_buffers(
     nu: float,
     buffer: Tensor,
 ) -> None:
-    """Update the error buffer of the PI controller."""
+    """Update the error buffer"""
     buffer.mul_(nu).add_(constraints, alpha=1 - nu)
 
 
 def _update_duals(
-    duals: Tensor,
-    buffer: Tensor,
-    constraints: Tensor,
-    nu: float,
-    ki: float,
-    kp: float
+    duals: Tensor, buffer: Tensor, constraints: Tensor, nu: float, ki: float, kp: float
 ) -> None:
-    """Update duals with the PI controller recursion."""
-    duals.add_( constraints, alpha=ki + kp * (1-nu) ).add_( buffer, alpha = -kp * (1-nu) )
+    duals.add_(constraints, alpha=ki + kp * (1 - nu)).add_(buffer, alpha=-kp * (1 - nu))
 
 
-nuPI.__doc__ = (
-    r"""
+nuPI.__doc__ = r"""
     A Dual Optimizer that updates the dual variables with a proportional-integral
     (PI) controller on the constraint violation, which damps the oscillation and
     overshoot of plain dual gradient ascent. Creates and updates dual variables.
@@ -198,19 +190,20 @@ nuPI.__doc__ = (
     :type init_duals: float | Tensor
     :param dual_range: Safeguarding range for dual variables; they will be`clamp`-ed to this range.
     :type dual_range: Tuple[float, float]
-    :param ki: Integral gain (the dual step size of plain gradient ascent).
+    :param ki: Integral gain ("step size").
     :type ki: float
-    :param kp: Proportional gain.
+    :param kp: Proportional gain ("damping"), recommended > 1.
     :type kp: float
     :param is_ineq: Whether to treat the constraints as equality or inequality. If`True`, dual variables will be decreased on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
     :type is_ineq: bool
     :param process_group: Distributed process group for DDP. When set, constraint values are averaged across all workers via ``dist.all_reduce`` before each dual update, keeping dual variables consistent across replicas. Defaults to ``None`` (no synchronization).
     :type process_group: dist.ProcessGroup, optional
+    :param name: Name of the first constraint group, used when passing constraints as a mapping. Defaults to `group0`.
+    :type name: str, optional
 
     .. note::
         Constraint values may be passed to :meth:`forward` / :meth:`update` /
-        :meth:`forward_update` as a flat tensor, as one tensor per constraint
+        :meth:`update_forward` as a flat tensor, as one tensor per constraint
         group, or as a mapping from group name to tensor. See
         :meth:`~humancompatible.train.dual_optim.base.DualOptimizer._gather_constraints`.
     """
-)

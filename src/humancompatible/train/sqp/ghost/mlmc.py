@@ -25,6 +25,8 @@ Two details are essential for correctness:
   Assumption 2.2.
 """
 
+import faulthandler
+
 import numpy as np
 import torch
 from typing import Optional, Sequence, Dict, Callable
@@ -38,10 +40,6 @@ def direction(
         sampler,
         cfg,
         rng,
-        # TODO: read these flags from cfg; replace net/objective/constraints/*_fns with one oracle(batch) callable
-        solve_dual: bool = False,
-        solve_relaxed: bool = False,
-        monte_carlo_sampling: bool = True,
         objective: torch.Tensor | None = None,
         constraints: torch.Tensor | None = None,
         objective_fn: Callable[..., torch.Tensor] | None = None,
@@ -54,34 +52,41 @@ def direction(
     ``info`` holds per-step diagnostics.
     """
 
-    use_tensors = objective is not None and constraints is not None
+    use_tensors = (objective is not None) and (constraints is not None)
 
     # define a solve function - solves the QP
     def solve(batch = None):
-        if not use_tensors:
-            grad_f, cval, cgrad = evaluate_oracle(net, objective_fn, constraint_fns, batch)
-        elif use_tensors:
+
+        if use_tensors:
             grad_f, cval, cgrad = evaluate_oracle_from_tensors(net, objective, constraints)
         else:
-            raise ValueError
+            grad_f, cval, cgrad = evaluate_oracle(net, objective_fn, constraint_fns, batch)
+
         kappa = compute_kappa(cval, cgrad, cfg.lambda_, cfg.rho)
-        d = solve_subproblem(grad_f, cval, cgrad, kappa, cfg.beta, cfg.tau, cfg.qp_solver, 
-                            solve_dual=solve_dual, solve_relaxed=solve_relaxed)
+
+        # hard wall-clock limit on the subproblem, including the setup/factorization that OSQP's
+        # time_limit would not cover: a watchdog thread dumps the stack to stderr and exits the process
+        if cfg.qp_time_limit is not None:
+            faulthandler.dump_traceback_later(cfg.qp_time_limit, exit=True)
+        try:
+            d = solve_subproblem(grad_f, cval, cgrad, kappa, cfg.beta, cfg.tau, cfg.qp_solver,
+                                solve_dual=cfg.solve_dual, solve_relaxed=cfg.solve_relaxed)
+        finally:
+            if cfg.qp_time_limit is not None:
+                faulthandler.cancel_dump_traceback_later()
         return d, cval, kappa
 
     # if using monte carlo sampling - solve the subproblem 4x, see the paper for details
-    if monte_carlo_sampling:
+    if cfg.monte_carlo_sampling:
 
         # Geometric level on {0, 1, 2, ...} with p(N) = α (1-α)^N.
         N = int(rng.geometric(cfg.alpha)) - 1
         p_N = cfg.alpha * (1.0 - cfg.alpha) ** N
         base = cfg.base_batch
-        # TODO: drop alias
-        J_base = base                 # level-0 (base) sample count
         J_fine = base * 2 ** (N + 1)  # fine batch; antithetic halves are base * 2^N each
 
         # Base term: level-0 direction d(x; X_base) on J_base fresh samples.
-        d_single, _, _ = solve(sampler.draw(J_base, rng))
+        d_single, _, _ = solve(sampler.draw(base, rng))
 
         # Level-N increment from a fresh fine batch and its antithetic halves.
         fine = sampler.draw(J_fine, rng)
@@ -98,7 +103,7 @@ def direction(
             "p_N": p_N,
             "kappa": kappa,
             "constraint_values": cval,
-            "n_samples": J_base + J_fine,  # distinct samples (even/odd reuse the fine batch)
+            "n_samples": base + J_fine,  # distinct samples (even/odd reuse the fine batch)
             "fine_batch": J_fine,
         }
 
@@ -115,7 +120,6 @@ def direction(
         d_tilde, cval, kappa = solve(batch)
 
         info = {
-            # TODO: N is a level index; omit N/p_N/fine_batch here
             "N": base,
             "p_N": 1.0,
             "kappa": kappa,

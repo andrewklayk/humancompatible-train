@@ -136,7 +136,7 @@ dual_optimizer = ALM(m=1, lr=0.01, is_ineq=True)
 
 Finally, we write our training loop. In addition to the forward pass and loss calculation, we add a constraint calculation step (0.05 is our $ \epsilon $ threshold).
 
-Then, the `forward_update` step does two things:
+Then, the `update_forward` step does two things:
 
 - Updates the dual variables based on the constraint violation,
 - Calculates the Lagrangian based on loss and constraint violation.
@@ -165,7 +165,7 @@ for epoch in range(epochs):
         loss = criterion(logit, batch_label)
         
         constraint = pr_diff(logit, batch_groups) - 0.05
-        lagr = dual_optimizer.forward_update(loss, constraint)
+        lagr = dual_optimizer.update_forward(loss, constraint)
         lagr.backward()
     
         optimizer.step()

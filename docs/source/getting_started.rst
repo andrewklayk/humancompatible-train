@@ -32,7 +32,7 @@ This is an abstract code sample; you can find runnable examples in the :doc:`tut
         # evaluate tensor of constraints
         constraints = evaluate_constraints(inputs, labels, ...) 
         # evaluate lagrangian and update dual variables
-        lagrangian = dual_optimizer.forward_update(loss, constraints)
+        lagrangian = dual_optimizer.update_forward(loss, constraints)
         # backward pass and step
         lagrangian.backward()
         optimizer.step()
@@ -40,7 +40,7 @@ This is an abstract code sample; you can find runnable examples in the :doc:`tut
 
 .. note::
 
-   For detailed examples (including inequality constraints), see the :doc:`tutorials/basic_usage` and :doc:`tutorials/inequality_constraints` sections.
+   For a complete, runnable example with an inequality constraint, see the :doc:`tutorials/basic_usage` tutorial.
 
 Next Steps
 ----------

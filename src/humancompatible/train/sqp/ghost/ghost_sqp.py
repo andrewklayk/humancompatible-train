@@ -1,20 +1,24 @@
 """
-Stochastic Ghost-penalty SQP driver (Facchinei & Kungurtsev, 2025).
+Stochastic ghost-penalty SQP (Facchinei & Kungurtsev, 2025).
 
 Solves the expectation-constrained nonconvex problem
 
     min_x  F(x) = E[f(x, ξ)]   s.t.   C_i(x) = E[c_i(x, ζ)] ≤ 0,  i = 1..m
 
-by the diminishing-step stochastic-approximation scheme of Section 2: at each
-major iteration ν it forms an unbiased MLMC estimate d̃(x^ν) of the SCP search
-direction (Eq. 23) and takes the step
+with the diminishing-step scheme of Section 2: at major iteration ν it estimates
+the SCP search direction d̃(x^ν)  and takes the step
 
-    x^{ν+1} = x^ν + γ^ν d̃(x^ν),       γ^ν = γ0 / ν
+    x^{ν+1} = x^ν + γ^ν d̃(x^ν),       γ^ν = γ0 / ν^p.
 
-with γ^ν satisfying Σ γ^ν = ∞ and Σ (γ^ν)^2 < ∞ (and γ^1 < 1 for γ0 < 1).
+For p ∈ (0.5, 1], Σ γ^ν = ∞ and Σ (γ^ν)^2 < ∞; γ0 < 1 gives γ^1 < 1. No penalty
+parameter is tuned and no line search is performed.
 
-No penalty parameter is tuned and no line search is performed; under MFCQ and
-the paper's assumptions every limit point is a KKT point (Theorem 2.1).
+The method of the paper corresponds to
+``GhostConfig(monte_carlo_sampling=True, solve_relaxed=False)``: the direction is
+an unbiased MLMC estimate, the subproblem keeps the trust region, and under MFCQ
+and the paper's assumptions every limit point is a KKT point (Theorem 2.1). The
+defaults are a faster variant that estimates the direction from a single batch
+and drops the trust region; Theorem 2.1 does not cover it.
 """
 
 from dataclasses import dataclass
@@ -28,9 +32,20 @@ from .mlmc import direction
 
 @dataclass
 class GhostConfig:
-    """Hyperparameters for :class:`GhostSQP`."""
+    """Hyperparameters for :class:`GhostSQP`.
 
-    # TODO: drop monte_carlo_sampling/solve_relaxed bools; use alpha/beta None-ness instead
+    ``qp_time_limit`` is a hard wall-clock limit, in seconds, on each
+    direction-subproblem solve (:func:`.subproblems.solve_subproblem`),
+    including matrix assembly and factorization, which a solver's own time
+    limit does not cover. With MLMC each of the four solves per step is timed
+    separately. On timeout the process prints ``Timeout (h:mm:ss)!`` and the
+    stack of every thread to stderr, showing where the solve was stuck, and
+    exits with code 1. No exception is raised, so the training loop cannot
+    catch it. The limit uses :func:`faulthandler.dump_traceback_later`, which
+    allows one timer per process, so it replaces any timer the caller has
+    set. ``None`` disables it.
+    """
+
     alpha: float | None = None      # geometric level parameter p_α ∈ (0, 1)
     base_batch: int = 1     # level-0 sample count m0; level ℓ uses m0·2^ℓ samples
     tau: float = 1.0        # QP regularization τ > 0
@@ -40,6 +55,7 @@ class GhostConfig:
     gamma0: float = 0.9     # step-size scale; γ^ν = γ0 / ν^p  (γ0 < 1 ⇒ γ^1 < 1)
     gamma_power: float = 1.0  # decay exponent p; any p ∈ (0.5, 1] gives Σγ=∞, Σγ²<∞
     qp_solver: str = "osqp"
+    qp_time_limit: float | None = None  # hard wall-clock limit [s] per subproblem; exits the process on timeout (see class docstring)
     solve_dual: bool = True # whether to solve the primal or dual problem
     solve_relaxed: bool = True # whether to ignore the beta constraint in the subproblem (faster solution, but not equal to the proposed stochastic ghost method)
     monte_carlo_sampling: bool = False # whether to use monte carlo sampling or not (if false, uses base_batch samples) 
@@ -76,22 +92,42 @@ class GhostConfig:
     
 
 class GhostSQP:
-    """Driver for the stochastic Ghost-penalty SQP method.
+    r"""Driver for the stochastic ghost-penalty SQP method.
 
-    Parameters
-    ----------
-    net : torch.nn.Module
-        Model whose parameters x are optimized in place.
-    objective_fn : callable(net, batch) -> scalar tensor
-        Mean objective loss over the batch.
-    constraint_fns : sequence of callable(net, batch) -> scalar tensor, or
-        a single callable(net, batch) -> (m,) tensor
-        Each returns the mean of a constraint ``c_i`` (interpreted ``≤ 0``).
-        Pass the vector form for large ``m``: see :func:`.oracle.evaluate_oracle`.
-    sampler : Sampler
-        Source of fresh i.i.d. minibatches (see :mod:`.sampler`).
-    cfg : GhostConfig, optional
-    rng : numpy.random.Generator, optional
+    **In your own training loop (recommended).** Compute the objective and the
+    constraints on your batch and pass them to :meth:`step`::
+
+        solver = GhostSQP(model, objective_fn=None, constraint_fns=None,
+                          sampler=None, cfg=cfg)
+        for batch in loader:
+            loss = objective(model, batch)
+            constraints = constraint_values(model, batch)
+            solver.step(loss, constraints)
+
+    **As a self-contained loop.** Pass ``objective_fn``, ``constraint_fns`` and
+    ``sampler``; :meth:`step` then draws its own batches and :meth:`train` runs
+    the iterations. MLMC (``cfg.monte_carlo_sampling=True``) requires this mode.
+
+    :param net: Model whose trainable parameters are updated in place.
+    :type net: torch.nn.Module
+    :param objective_fn: ``callable(net, batch) -> scalar tensor`` returning the
+        mean objective over the batch, or ``None`` to pass the loss to
+        :meth:`step`.
+    :type objective_fn: Callable | None; defaults to None
+    :param constraint_fns: One ``callable(net, batch) -> scalar tensor`` per
+        constraint :math:`c_i \le 0`, or a single
+        ``callable(net, batch) -> (m,) tensor`` (preferable for large :math:`m`;
+        see :func:`.oracle.evaluate_oracle`), or ``None`` to pass the
+        constraints to :meth:`step`.
+    :type constraint_fns: Callable | Sequence[Callable] | None; defaults to None
+    :param sampler: Source of fresh i.i.d. mini-batches (see :mod:`.sampler`);
+        used only when ``objective_fn`` and ``constraint_fns`` are given.
+    :type sampler: Sampler | None; defaults to None
+    :param cfg: Hyperparameters; defaults to ``GhostConfig()``.
+    :type cfg: GhostConfig | None
+    :param rng: Random generator used by the direction estimator; defaults to
+        ``numpy.random.default_rng()``.
+    :type rng: numpy.random.Generator | None
     """
 
     def __init__(
@@ -127,6 +163,8 @@ class GhostSQP:
         """In-place update x ← x + γ d, unflattening d across parameters."""
         i = 0
         for p in self.net.parameters():
+            if not p.requires_grad:
+                continue  # d covers trainable params only (see oracle.n_params)
             k = p.numel()
             chunk = torch.as_tensor(d[i:i + k], dtype=p.dtype, device=p.device).view_as(p)
             p.add_(chunk, alpha=gamma)
@@ -145,10 +183,7 @@ class GhostSQP:
             sampler=self.sampler,
             cfg=self.cfg,
             rng=self.rng,
-            # TODO: redundant with cfg; pass a single oracle(batch) callable instead of net/loss/fns
-            solve_dual=self.cfg.solve_dual, 
-            solve_relaxed=self.cfg.solve_relaxed,
-            monte_carlo_sampling=self.cfg.monte_carlo_sampling
+            # TODO: pass a single oracle(batch) callable instead of net/loss/fns
         )
         self._apply_direction(d, gamma)
         info.update(iter=self._nu, gamma=gamma, step_norm=float(np.linalg.norm(d)))

@@ -6,7 +6,14 @@ from torch.nn import Parameter
 from typing import Any, Optional, Tuple
 from torch import clamp_, Tensor
 
-from .barrier import quad_log, quad_log_der, quad_recipr, quad_recipr_der
+from .barrier import (
+    aug_lagr_der,
+    augmented_lagrangian,
+    quad_log,
+    quad_log_der,
+    quad_recipr,
+    quad_recipr_der,
+)
 from .base import DualOptimizer
 
 
@@ -14,9 +21,8 @@ class PBM(DualOptimizer):
     def __init__(
         self,
         m: int = None,
-        penalty_mult: float = 0.1,
-        gamma: float = 0.1,
-        delta: float = 1.0,
+        kappa: float = 0.9,
+        gamma: float = 0.9,
         penalty_update: str = "dimin_adapt",
         *,
         pbf: str = "quadratic_logarithmic",
@@ -28,10 +34,17 @@ class PBM(DualOptimizer):
         primal_update_process_length=1,  # length of the primal update process - if =1, is the original algorithm,
         gamma_annealing=False,
         penalty_annealing=False,
-        epoch_length = None, # set this if gamma_annealing=True,
-        rho = None, # only should be set if penalty_update == 'alm'; is equal to the penalty multiplier of the ALM; by default rho = 2.0
+        epoch_length=None,  # set this if gamma_annealing=True,
+        rho=None,  # only should be set if penalty_update == 'alm'; is equal to the penalty multiplier of the ALM; by default rho = 2.0
         process_group: Optional[dist.ProcessGroup] = None,
+        name: Optional[str] = None,
     ) -> None:
+
+        if penalty_range[0] <= 0:
+            raise ValueError(
+                f"penalty_range must be strictly positive, since the surrogate "
+                f"divides by the penalty; got {penalty_range}"
+            )
 
         self.dual_range = dual_range
         self.penalty_range = penalty_range
@@ -39,45 +52,49 @@ class PBM(DualOptimizer):
         self.gamma_annealing = gamma_annealing
         self.penalty_annealing = penalty_annealing
         self.gamma0 = gamma
-        self.inner_iter = 0 # modulo inner loop iters
-        self.epoch_iter = 0 # epoch iters (for gamma update only)
+        self.inner_iter = 0  # modulo inner loop iters
+        self.epoch_iter = 0  # epoch iters (for gamma update only)
         self.epoch_length = epoch_length
         self.epoch_counter = 0
 
         if (gamma_annealing or penalty_annealing) and epoch_length is None:
-            raise ValueError("For gamma / penalty annealing, 'epoch_length' must be set to len(train_loader)!")
+            raise ValueError(
+                "For gamma / penalty annealing, 'epoch_length' must be set to len(train_loader)!"
+            )
 
         # gamma schedule -> 1
         if self.gamma_annealing:
+
             def gamma_schedule(step_num, gamma0, k0=None):
                 # (1 - gamma_k) decays like 1/k  ->  gamma_k -> 1, never equals 1
                 # at k=0 returns gamma0; k0 sets how fast it climbs
                 if k0 is None:
-                    k0 = 1.0 / (1.0 - gamma0)        # makes gamma_0 == gamma0 exactly
+                    k0 = 1.0 / (1.0 - gamma0)  # makes gamma_0 == gamma0 exactly
                 return 1.0 - 1.0 / (step_num**0.5 + k0)
+
             self.gamma_schedule = gamma_schedule
 
-        else: # constant schedule - no change in gamma
-            self.gamma_schedule = lambda step_num, gamma0: gamma0 # constant
+        else:  # constant schedule - no change in gamma
+            self.gamma_schedule = lambda step_num, gamma0: gamma0  # constant
 
         # K schedule for annealing penalty changes
         if self.penalty_annealing:
+
             def K_schedule(step_num, K0):
                 if K0 == 1:
-                    return 1.0 # constant
+                    return 1.0  # constant
 
                 k0 = 1.0 / (1.0 - K0)
                 return 1.0 - 1.0 / (step_num**0.5 + k0)
 
             self.K_schedule = K_schedule
-        else: # constant schedule - no change in gamma
-            self.K_schedule = lambda step_num, K: K # constant
+        else:  # constant schedule - no change in gamma
+            self.K_schedule = lambda step_num, K: K  # constant
 
         params, settings = self._make_group(
             m,
-            penalty_mult,
+            kappa,
             penalty_update,
-            delta,
             pbf,
             init_duals,
             init_penalties,
@@ -87,6 +104,8 @@ class PBM(DualOptimizer):
             rho=rho,
             device=device,
         )
+        if name is not None:
+            settings["name"] = name
         super().__init__(
             [{"params": params, **settings}],
             self._scalar_defaults(settings),
@@ -99,39 +118,54 @@ class PBM(DualOptimizer):
         m: int,
         p_mult: float = None,
         penalty_update: str = None,
-        delta: float = None,
         pbf: str = None,
         init_duals: float | Tensor = None,
         init_penalties: float | Tensor = None,
         dual_range: Tuple[float, float] = None,
         penalty_range: Tuple[float, float] = None,
         primal_update_process_length: int = 1,
-        rho = None,
+        rho=None,
         device=None,
     ):
         # Checked before defaulting init_duals below, which would otherwise mask
         # the "neither m nor init_duals given" error.
         if init_duals is None and m is None:
             raise ValueError("At least one of m, init_duals must be set")
+        if m is None:
+            m = torch.as_tensor(init_duals).numel()
 
         # Duals default to the lower end of their range (they must stay strictly
         # positive), penalties to the upper end of theirs.
         if init_duals is None:
             init_duals = dual_range[0]
-        if init_penalties is None or isinstance(init_penalties, (int, float)):
-            init_penalties = torch.zeros(m, requires_grad=False, device=device) + (
-                init_penalties
-                if isinstance(init_penalties, (int, float))
-                else penalty_range[1]
-            )
+        if init_penalties is None:
+            init_penalties = penalty_range[1]
+        for label, value in (
+            ("init_duals", init_duals),
+            ("init_penalties", init_penalties),
+        ):
+            if not (torch.as_tensor(value) > 0).all():
+                raise ValueError(
+                    f"PBM needs {label} > 0: the dual update is multiplicative, so a "
+                    f"zero dual never moves, and the surrogate divides by the "
+                    f"penalty; got {value}"
+                )
 
         duals, settings = cls._base_group(
             m, init_duals, dual_range, is_ineq=True, device=device
         )
-        penalties = Parameter(init_penalties, requires_grad=False)
+        # A fresh tensor on the duals' device; broadcasting also checks the length.
+        penalties = Parameter(
+            torch.zeros_like(duals) + torch.as_tensor(init_penalties).to(duals),
+            requires_grad=False,
+        )
 
         if penalty_update is not None and penalty_update not in penalty_updates:
             raise ValueError(f"Unknown penalty update function: {penalty_update}!")
+        if pbf is not None and pbf not in penalty_barrier_funcs:
+            raise ValueError(
+                f"Unknown pbf: {pbf!r}; expected one of {list(penalty_barrier_funcs)}"
+            )
 
         if penalty_update == "alm":
             if rho is None:
@@ -147,7 +181,8 @@ class PBM(DualOptimizer):
                     "penalty range for ALM penalty update should be large. Note "
                     "that the penalty is in each iteration equal to lambda * rho, "
                     "which can give large numbers in norm. We suggest setting the "
-                    "upper range of the penalties to some bigger number.",
+                    "upper range of the penalties to some bigger number. Having small penalty range"
+                    "might not lead to the alm-like behavior of the method.",
                     stacklevel=3,
                 )
 
@@ -155,7 +190,6 @@ class PBM(DualOptimizer):
             {
                 "p_mult": p_mult,
                 "penalty_update": penalty_update,
-                "delta": delta,
                 "pbf": pbf,
                 "primal_update_process_length": primal_update_process_length,
                 "rho": rho,
@@ -176,9 +210,8 @@ class PBM(DualOptimizer):
     def add_constraint_group(
         self,
         m: int,
-        penalty_mult: float = None,
+        kappa: float = None,
         penalty_update: str = None,
-        delta: float = None,
         pbf: str = None,
         init_duals: float | Tensor = None,
         init_penalties: float | Tensor = None,
@@ -187,19 +220,16 @@ class PBM(DualOptimizer):
         primal_update_process_length: int = 1,
         rho: float = None,
         name: str = None,
-        bound: float = None,
     ) -> None:
         """
         Adds an additional group of dual variables with separate hyperparameters and barrier functions.
 
         :param m: Number of constraints in this group (determines the number of dual variables to add)
         :type m: int
-        :param penalty_mult: Multiplier for penalty update (K1 or K2). If None, inherits from parent. For adaptive penalty update, values close to 1 correspond to high "momentum".
-        :type penalty_mult: float
-        :param penalty_update: Penalty update strategy; must be one of `dimin`, `dimin_dual`, `dimin_adapt`, `const`, `aimd`, `alm`. If None, inherits from parent.
+        :param kappa: Multiplier for penalty update (K1 or K2). If None, inherits from parent. For adaptive penalty update, values close to 1 correspond to high "momentum".
+        :type kappa: float
+        :param penalty_update: Penalty update strategy; must be one of `dimin`, `dimin_adapt`, `const`, `alm`. If None, inherits from parent.
         :type penalty_update: str
-        :param delta: Violation/satisfaction parameter for penalty update. If None, inherits from parent.
-        :type delta: float
         :param pbf: Penalty-Barrier Function to use. Must be one of `quadratic_logarithmic`, `quadratic_reciprocal`.
         :type pbf: str
         :param init_duals: Initial values for the dual variables in this group. Defaults to dual lower bound for all.
@@ -214,8 +244,6 @@ class PBM(DualOptimizer):
         :type rho: float
         :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
         :type name: str
-        :param bound: Right-hand side of this group's constraints, if any. Only used by :meth:`violation`.
-        :type bound: float
 
         .. note::
             The dual and penalty safeguarding ranges are properties of the
@@ -231,9 +259,8 @@ class PBM(DualOptimizer):
 
         params, settings = self._make_group(
             m,
-            penalty_mult,
+            kappa,
             penalty_update,
-            delta,
             pbf,
             init_duals,
             init_penalties,
@@ -241,9 +268,8 @@ class PBM(DualOptimizer):
             self.penalty_range,
             primal_update_process_length,
             rho=rho,
+            device=self._device,
         )
-        if bound is not None:
-            settings["bound"] = bound
         if name is not None:
             settings["name"] = name
         self.add_param_group({"params": params, **settings})
@@ -290,7 +316,6 @@ class PBM(DualOptimizer):
             p_mult,
             duals,
             penalty_barrier_funcs[pbf]["d"](c),
-            group["delta"],
             cdivp,
             rho=group.get("rho", 2.0),
         )
@@ -311,8 +336,8 @@ class PBM(DualOptimizer):
             self.epoch_iter += 1
 
         if self.gamma_annealing and self.epoch_iter == self.epoch_length:
-            self.epoch_counter += 1 # increment the epoch
-            self.epoch_iter = 0 # reset the counter
+            self.epoch_counter += 1  # increment the epoch
+            self.epoch_iter = 0  # reset the counter
 
     def _extra_state(self) -> dict[str, Any]:
         return {
@@ -338,12 +363,11 @@ class PBM(DualOptimizer):
 penalty_barrier_funcs = {
     "quadratic_logarithmic": {"f": quad_log, "d": quad_log_der},
     "quadratic_reciprocal": {"f": quad_recipr, "d": quad_recipr_der},
+    "augmented_lagrangian": {"f": augmented_lagrangian, "d": aug_lagr_der},
 }
 
 
-def _update_duals(
-    duals: Tensor, cdivp: Tensor, pbf_der, gamma: float
-) -> None:
+def _update_duals(duals: Tensor, cdivp: Tensor, pbf_der, gamma: float) -> None:
 
     pbf_der_val = pbf_der(cdivp)
     upd = pbf_der_val.mul(duals)
@@ -360,10 +384,9 @@ def _update_penalties_const(
     p_mult: Tensor = None,
     duals: Tensor = None,
     phi_der: Tensor = None,
-    delta: float = None,
     cdivp: Tensor = None,
     rho: float = None,
-    ):
+):
 
     pass
 
@@ -373,12 +396,11 @@ def _update_penalties_alm(
     p_mult: Tensor = None,
     duals: Tensor = None,
     phi_der: Tensor = None,
-    delta: float = None,
     cdivp: Tensor = None,
     rho: float = 2.0,
-    ):
+):
 
-    penalties.copy_(duals * rho) # the penalty update that transforms SPBM into ALM
+    penalties.copy_(duals * rho)  # the penalty update that transforms SPBM into ALM
 
 
 def _update_penalties_dimin(
@@ -386,7 +408,6 @@ def _update_penalties_dimin(
     p_mult: Tensor,
     duals: Tensor = None,
     phi_der: Tensor = None,
-    delta: float = None,
     cdivp: Tensor = None,
     rho: float = None,
 ):
@@ -398,12 +419,10 @@ def _update_penalties_adapt(
     p_mult: Tensor,
     duals: Tensor,
     phi_der: Tensor,
-    delta: float,
     cdivp: Tensor = None,
     rho: float = None,
 ):
-    d_phd = torch.where(phi_der < 1.0, phi_der, delta * phi_der)
-    b = (1 - p_mult) * penalties / (d_phd + 1e-8)
+    b = (1 - p_mult) * penalties / (phi_der + 1e-8)
     penalties.mul_(p_mult).add_(b)
 
 
@@ -412,7 +431,6 @@ def _update_penalties_aimd(
     p_mult: Tensor,
     duals: Tensor,
     phi_der: Tensor,
-    delta: float,
     cdivp: Tensor,
     rho: float = None,
 ):
@@ -422,31 +440,15 @@ def _update_penalties_aimd(
     penalties.add_(p_upd_add).mul_(p_upd_mult)
 
 
-def _update_penalties_dimin_dual(
-    penalties: Tensor,
-    p_mult: Tensor,
-    duals: Tensor,
-    phi_der: Tensor = None,
-    delta: float = None,
-    cdivp: Tensor = None,
-    rho: float = None,
-):
-    penalties.mul_(p_mult).mul_(duals)
-
-
 penalty_updates = {
     "const": _update_penalties_const,
     "dimin": _update_penalties_dimin,
-    "dimin_dual": _update_penalties_dimin_dual,
     "dimin_adapt": _update_penalties_adapt,
-    "aimd": _update_penalties_aimd,
     "alm": _update_penalties_alm,
 }
 
 
-PBM.__doc__ = (
-
-    r"""
+PBM.__doc__ = r"""
     A Dual Optimizer that works on the dual maximization tasks according to the Penalty-Barrier Method rule. Creates and updates dual variables.
 
     .. math::
@@ -465,15 +467,13 @@ PBM.__doc__ = (
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
-    :param penalty_mult: Multiplier for penalty update (K1 or K2). For K2 (adaptive penalty update), values close to 1 correspond to a high "momentum".
-    :type penalty_mult: float
+    :param kappa: Multiplier for penalty update (K1 or K2). For K2 (adaptive penalty update), values close to 1 correspond to a high "momentum". For penalty_update=`alm`, kappa is ignored.
+    :type kappa: float
     :param gamma: Multiplier for dual parameter update. Values close to 1 correspond to a high "momentum".
     :type gamma: float
-    :param delta: Violation/satisfaction parameter for penalty update; values > 1 make the penalties decrease faster on violated constraints and vice versa.
-    :type delta: float
-    :param penalty_update: Penalty update strategy; must be one of `dimin`,`dimin_dual`,`dimin_adapt`,`const`,`aimd`,`alm`. Defaults to`dimin_adapt`.
+    :param penalty_update: Penalty update strategy; must be one of `dimin`,`dimin_adapt`,`const`,`alm`. Defaults to`dimin_adapt`.
     :type penalty_update: str
-    :param pbf: Penalty-Barrier Function to use. Must be one of `quadratic_logarithmic`,`quadratic_reciprocal`
+    :param pbf: Penalty-Barrier Function to use. Must be one of `quadratic_logarithmic`, `quadratic_reciprocal`, `augmented_lagrangian`
     :type pbf: str
     :param init_duals: Initial values for the dual variables. Defaults to dual lower bound for all.
     :type init_duals: float | Tensor
@@ -495,11 +495,12 @@ PBM.__doc__ = (
     :type rho: float
     :param process_group: Distributed process group for DDP. When set, constraint values are averaged across all workers via ``dist.all_reduce`` before each dual update, keeping dual variables consistent across replicas. Defaults to ``None`` (no synchronization).
     :type process_group: dist.ProcessGroup, optional
+    :param name: Name of the first constraint group, used when passing constraints as a mapping. Defaults to `group0`.
+    :type name: str, optional
 
     .. note::
         Constraint values may be passed to :meth:`forward` / :meth:`update` /
-        :meth:`forward_update` as a flat tensor, as one tensor per constraint
+        :meth:`update_forward` as a flat tensor, as one tensor per constraint
         group, or as a mapping from group name to tensor. See
         :meth:`~humancompatible.train.dual_optim.base.DualOptimizer._gather_constraints`.
     """
-)
