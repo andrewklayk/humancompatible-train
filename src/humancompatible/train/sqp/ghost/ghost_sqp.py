@@ -97,9 +97,9 @@ class GhostSQP:
     def __init__(
             self,
             net: torch.nn.Module,
-            objective_fn: Callable[..., torch.Tensor] | None,
-            constraint_fns: Callable[..., torch.Tensor] | Sequence[Callable[..., torch.Tensor]] | None,
-            sampler,
+            objective_fn: Callable[..., torch.Tensor] | None = None,
+            constraint_fns: Callable[..., torch.Tensor] | Sequence[Callable[..., torch.Tensor]] | None = None,
+            sampler = None,
             cfg: GhostConfig | None = None,
             rng=None
         ):
