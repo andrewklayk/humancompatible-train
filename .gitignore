@@ -25,7 +25,6 @@ paper/multirun/
 !docs/source/_static/*.svg
 *.jpg
 *.png
-docs/source/tutorials/*.ipynb
 *wikitext2*
 
 env*/

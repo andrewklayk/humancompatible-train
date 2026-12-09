@@ -176,13 +176,14 @@ Start from a tutorial in the docs, or open one of the notebooks in the repositor
          Notebook :octicon:`link-external`
 
    .. grid-item-card:: DAG structure learning
-      :link: https://github.com/humancompatible/train/blob/main/examples/learn_DAG.ipynb
+      :link: tutorials/learn_DAG
+      :link-type: doc
 
       Learn a directed acyclic graph from data under an acyclicity constraint.
 
       .. card-footer::
 
-         Notebook :octicon:`link-external`
+         Tutorial :octicon:`arrow-right`
 
    .. grid-item-card:: Loss parity
       :link: https://github.com/humancompatible/train/blob/main/examples/fair_loss_constraint.ipynb

@@ -1,12 +1,7 @@
 Tutorials
 =========
 
-Guides to the theory and the main APIs, and complete examples you can run. The
-example notebooks need a few extra packages for data and plotting:
-
-.. code-block:: bash
-
-   pip install "humancompatible-train[examples]"
+Guides to the theory and the main APIs, and complete examples you can run.
 
 .. grid:: 1 2 2 2
    :gutter: 3
@@ -36,6 +31,12 @@ example notebooks need a few extra packages for data and plotting:
 
       Solve the same fairness problem with stochastic sequential quadratic programming.
 
+   .. grid-item-card:: :octicon:`share-android;1.5em` DAG structure learning
+      :link: learn_DAG
+      :link-type: doc
+
+      Recover a causal graph from data, with acyclicity as an equality constraint.
+
    .. grid-item-card:: :octicon:`tools;1.5em` Custom dual optimizers
       :link: custom_algorithms
       :link-type: doc
@@ -56,5 +57,6 @@ example notebooks need a few extra packages for data and plotting:
    Basic Usage: Fairness <basic_usage>
    Fairness Constraints and Samplers <fairness>
    Ghost-Penalty SQP <ghost_sqp_fairness>
+   DAG Structure Learning <learn_DAG>
    Custom Dual Optimizers <custom_algorithms>
    Tips and Tricks <tips>
