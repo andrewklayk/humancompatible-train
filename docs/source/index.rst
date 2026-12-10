@@ -120,7 +120,8 @@ Each method is implemented from its paper and exposed through the same PyTorch-s
      - Reference
    * - Augmented Lagrangian method
      - :class:`~humancompatible.train.dual_optim.ALM`
-     - `arXiv:2504.07607 <https://doi.org/10.48550/arXiv.2504.07607>`__
+     - `Hestenes (1969) <https://doi.org/10.1007/BF00927673>`__, Powell (1969),
+       `Rockafellar (1973) <https://doi.org/10.1007/BF01580138>`__
    * - Stochastic inexact augmented Lagrangian (Stoc-iALM)
      - :class:`~humancompatible.train.dual_optim.iALM`
      - `arXiv:2212.09513 <https://arxiv.org/abs/2212.09513>`__

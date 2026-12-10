@@ -48,7 +48,7 @@ a standard PyTorch optimizer.
 
 | Method | Class | Paper |
 |---|---|---|
-| Augmented Lagrangian method | `ALM` | [arXiv:2504.07607](https://arxiv.org/abs/2504.07607) |
+| Augmented Lagrangian method | `ALM` | [Hestenes (1969)](https://doi.org/10.1007/BF00927673), Powell (1969), [Rockafellar (1973)](https://doi.org/10.1007/BF01580138) |
 | Stochastic inexact augmented Lagrangian (Stoc-iALM) | `iALM` | [arXiv:2212.09513](https://arxiv.org/abs/2212.09513) |
 | Stochastic penalty-barrier method (SPBM) | `PBM` | [arXiv:2605.18618](https://arxiv.org/abs/2605.18618) |
 | PI-controlled multipliers | `nuPI` | [arXiv:2406.04558](https://arxiv.org/abs/2406.04558) |
