@@ -19,29 +19,30 @@ Four popular fairness formulations are implemented in
      - Equalizes across groups
      - Inputs
    * - :func:`~humancompatible.train.fairness.constraints.demographic_parity`
-     - Positive rate :math:`P(\hat Y = 1 \mid g)`
+     - Positive rate :math:`P(\hat Y = 1 \mid q)`
      - Predicted probabilities, groups
    * - :func:`~humancompatible.train.fairness.constraints.equal_opportunity`
-     - True-positive rate :math:`P(\hat Y = 1 \mid Y = 1, g)`
+     - True-positive rate :math:`P(\hat Y = 1 \mid Y = 1, q)`
      - Predicted probabilities, groups, labels
    * - :func:`~humancompatible.train.fairness.constraints.fpr_parity`
-     - False-positive rate :math:`P(\hat Y = 1 \mid Y = 0, g)`
+     - False-positive rate :math:`P(\hat Y = 1 \mid Y = 0, q)`
      - Predicted probabilities, groups, labels
    * - :func:`~humancompatible.train.fairness.constraints.loss_parity`
      - Mean loss
      - Per-sample losses, groups
 
 The API is inspired by `fairret <https://github.com/aida-ugent/fairret>`__. Group
-membership is a one-hot tensor of shape ``(n, k)`` for ``k`` groups. Predictions are
+membership is a one-hot tensor of shape ``(n, K)`` for :math:`K` groups. Predictions are
 probabilities of the positive class; ``loss_parity`` takes per-sample losses instead,
 for example from a criterion with ``reduction="none"``.
 
 What the functions return
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Each function computes a statistic :math:`s_g` for every group :math:`g` (positive
-rate, true-positive rate, false-positive rate, or mean loss) and, in ``"overall"`` mode, the
-same statistic :math:`s` over the whole batch. It returns a vector of gaps, shaped for a
+Each function computes a statistic :math:`\bar\psi_q` for every group
+:math:`q \in \{1, \dots, K\}` (the batch mean of the predicted probability, of the predicted
+probability over samples with label 1 or 0, or of the loss) and, in ``"overall"`` mode, the
+same mean :math:`\bar\psi` over the whole batch. It returns a vector of gaps, shaped for a
 dual optimizer with ``is_ineq=True``: a constraint is satisfied when its value is
 :math:`\le 0`.
 
@@ -53,31 +54,31 @@ dual optimizer with ``is_ineq=True``: a constraint is satisfied when its value i
      - Values
      - Number of values
    * - ``mode="pairwise"`` (default)
-     - :math:`s_i - s_j` for every ordered pair :math:`i \neq j`
-     - :math:`k(k-1)`
+     - :math:`\bar\psi_q - \bar\psi_{q'}` for every ordered pair :math:`q \neq q'`
+     - :math:`K(K-1)`
    * - ``mode="pairwise", absolute=True``
-     - :math:`|s_i - s_j|` for every pair :math:`i < j`
-     - :math:`k(k-1)/2`
+     - :math:`|\bar\psi_q - \bar\psi_{q'}|` for every pair :math:`q < q'`
+     - :math:`K(K-1)/2`
    * - ``mode="overall"``
-     - :math:`s - s_g` for every group
-     - :math:`k`
+     - :math:`\bar\psi - \bar\psi_q` for every group
+     - :math:`K`
    * - ``mode="overall", ratio=True``
-     - :math:`1 - s_g / s` for every group
-     - :math:`k`
+     - :math:`1 - \bar\psi_q / \bar\psi` for every group
+     - :math:`K`
 
-- **Pairwise gaps** come with both signs, so bounding all of them by :math:`\epsilon`
-  bounds :math:`|s_i - s_j|` while each constraint stays smooth. ``absolute=True``
+- **Pairwise gaps** come with both signs, so bounding all of them by :math:`\varepsilon`
+  bounds :math:`|\bar\psi_q - \bar\psi_{q'}|` while each constraint stays smooth. ``absolute=True``
   halves the number of constraints, but each one is nonsmooth at 0.
 - **Overall mode is one-sided**: it penalizes only groups whose rate is below the
-  batch rate. ``fpr_parity`` and ``loss_parity`` flip the sign (:math:`s_g - s`, or
-  :math:`s_g / s - 1` with ``ratio=True``), since a lower false-positive rate or loss
+  batch rate. ``fpr_parity`` and ``loss_parity`` flip the sign (:math:`\bar\psi_q - \bar\psi`, or
+  :math:`\bar\psi_q / \bar\psi - 1` with ``ratio=True``), since a lower false-positive rate or loss
   is better. For ``fpr_parity``, this treats false positives as the harm: no group's
   false-positive rate may exceed the batch rate by more than ``bound``. Add
   ``absolute=True`` for a two-sided constraint.
 - **The ratio** is only available in overall mode. It is more comparable across
   datasets whose overall rate differs, but because it is non-linear, its mini-batch
   estimate is biased.
-- **bound** is subtracted from every gap, so ``bound=0.05`` allows each gap to be at
+- **bound** (:math:`\varepsilon`) is subtracted from every gap, so ``bound=0.05`` allows each gap to be at
   most 0.05.
 - **Absent groups**: if a group has no samples in the batch (for ``equal_opportunity``
   and ``fpr_parity``, no samples with the relevant label), every gap involving it is 0. This means "no
@@ -94,11 +95,11 @@ be at most 0.05:
    from humancompatible.train.dual_optim import ALM
    from humancompatible.train.fairness import demographic_parity
 
-   k = 3  # number of groups
+   K = 3  # number of groups
    # one multiplier per pairwise gap
-   dual = ALM(m=k * (k - 1), lr=0.01, is_ineq=True)
+   dual = ALM(m=K * (K - 1), lr=0.01, is_ineq=True)
 
-   for x, sens, y in loader:  # sens: one-hot, shape (n, k)
+   for x, sens, y in loader:  # sens: one-hot, shape (n, K)
        optimizer.zero_grad()
        logit = model(x)
        loss = criterion(logit, y)
@@ -115,7 +116,7 @@ For ``loss_parity``, compute per-sample losses and average them for the objectiv
 
    per_sample = F.binary_cross_entropy_with_logits(logit, y, reduction="none")
    loss = per_sample.mean()
-   gaps = loss_parity(per_sample, sens, mode="overall", bound=0.02)   # k values
+   gaps = loss_parity(per_sample, sens, mode="overall", bound=0.02)   # K values
 
 Batch samplers
 --------------
@@ -129,8 +130,8 @@ BalancedBatchSampler
 ~~~~~~~~~~~~~~~~~~~~
 
 :class:`~humancompatible.train.fairness.utils.BalancedBatchSampler` puts the same
-number of samples from each group, ``batch_size // k``, in every batch. The batch size
-must be divisible by ``k``, and every group needs at least that many samples.
+number of samples from each group, ``batch_size // K``, in every batch. The batch size
+must be divisible by :math:`K`, and every group needs at least that many samples.
 
 - **By default the larger groups are undersampled**: the epoch ends when the smallest
   group runs out.
