@@ -12,7 +12,8 @@ PyTorch and ``humancompatible-train``.
 Contact
 -------
 
-The package is maintained by Andrii Kliachkin (kliacand@fel.cvut.cz).
+The package is maintained by Andrii Kliachkin (kliacand@fel.cvut.cz) and Adam Bosák
+(bosakad1@fel.cvut.cz).
 
 Contributing
 ------------
