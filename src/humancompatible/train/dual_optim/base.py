@@ -7,10 +7,19 @@ Every algorithm in this module solves the same problem template
     \\min_{\\theta} \\; \\mathbb{E}[f(\\theta, \\xi)]
     \\quad \\text{s.t.} \\quad \\mathbb{E}[c(\\theta, \\zeta)] \\le 0,
 
-(or :math:`= 0`, for constraint groups registered with ``is_ineq=False``) by forming a scalar surrogate whose gradient with respect to :math:`\\theta` costs
+by forming a scalar surrogate whose gradient with respect to :math:`\\theta` costs
 a single backward pass, and driving dual variables (multipliers, and for some
 methods penalties) from constraint *values* alone. What distinguishes the methods
 is essentially one component: the map that updates those dual variables.
+
+The constraints are organised into *constraint groups*: blocks of constraints
+that share hyperparameters, such as the dual step size, the dual range, and
+whether they are inequalities (``is_ineq=True``, :math:`\\mathbb{E}[c] \\le 0`)
+or equalities (:math:`\\mathbb{E}[c] = 0`). The constructor creates the first
+group and ``add_constraint_group`` adds more. Each group has one dual variable
+per constraint and a name (``group0``, ``group1``, ... unless given); constraint
+values are matched to groups by registration order or by name (see
+:class:`DualOptimizer`).
 
 In the subclasses' docstrings, :math:`f_t(\\theta_t)` and
 :math:`\\mathbf{c}_t(\\theta_t)` are the minibatch estimates of the objective and
@@ -85,11 +94,6 @@ def _flat(c) -> Tensor:
 class DualOptimizer(Optimizer, abc.ABC):
     """Base class for the dual (multiplier / penalty) optimizers.
 
-    A "constraint group" is a :class:`torch.optim.Optimizer` param group whose
-    ``params`` entry holds this group's dual tensor (and, for penalty-barrier
-    methods, its penalty tensor), with the group's hyperparameters as sibling
-    keys.
-
     Constraint values may be passed to :meth:`forward`, :meth:`update` and
     :meth:`update_forward` in three forms:
 
@@ -101,6 +105,11 @@ class DualOptimizer(Optimizer, abc.ABC):
 
     The autograd graph is kept in all three. :meth:`step` is an alias of
     :meth:`update`.
+
+    Internally, each constraint group is a :class:`torch.optim.Optimizer` param
+    group: its ``params`` entry holds the group's dual tensor (and, for
+    :class:`~.pbm.PBM`, its penalty tensor), and its hyperparameters are sibling
+    keys.
 
     :param param_groups: List of group dictionaries, each with a ``params`` key.
     :param defaults: Scalar hyperparameters inherited by groups added later.
