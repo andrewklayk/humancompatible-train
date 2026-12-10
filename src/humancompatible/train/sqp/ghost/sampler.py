@@ -5,9 +5,8 @@ The MLMC step estimator (Eq. 23) is unbiased **only** if every call to
 ``draw`` returns *fresh, independent* samples, and finite-variance **only** if
 the two coarse solves use the even / odd index halves of the fine batch
 returned by ``split_even_odd`` (antithetic coupling). Both contracts are
-documented here and respected by :func:`mlmc_direction`.
+documented here and respected by :func:`.mlmc.direction`.
 """
-# TODO: stale name in docstring: mlmc_direction -> direction
 
 import numpy as np
 import torch
@@ -21,14 +20,16 @@ class Sampler:
     """
 
     def draw(self, J, rng):
-        """Return a fresh batch of ``J`` i.i.d. samples."""
+        """Return a fresh batch of ``J`` i.i.d. samples, drawn with ``rng``
+        (a :class:`numpy.random.Generator`)."""
         raise NotImplementedError
 
     def split_even_odd(self, batch):
         """Partition ``batch`` into its even- and odd-indexed halves.
 
-        Returns ``(even_batch, odd_batch)``. For a fine batch of size 2^{N+1}
-        each half has size 2^N (the antithetic coarse samples of Eq. 23).
+        Returns ``(even_batch, odd_batch)``. For a fine batch of size m0·2^{N+1}
+        (m0 = ``base_batch``) each half has size m0·2^N (the antithetic coarse
+        samples of Eq. 23).
         """
         raise NotImplementedError
 

@@ -8,11 +8,11 @@ def to_group_indices(group_onehot, group_indices):
     """Validate the group spec (exactly one of one-hot / index lists, no overlap) and return index lists."""
     if group_indices is None and group_onehot is None:
         raise ValueError(
-            f"Exactly one of`group_indices`,`group_onehot`must be`None`"
+            "Exactly one of `group_onehot`, `group_indices` must be given, got neither"
         )
     if group_indices is not None and group_onehot is not None:
         raise ValueError(
-            f"Exactly one of`group_indices`,`group_onehot`must be`None`, got both"
+            "Exactly one of `group_onehot`, `group_indices` must be given, got both"
         )
 
     # convert one-hot group masks (fairret style) to group indices
@@ -55,11 +55,12 @@ class BalancedBatchSampler(Sampler[list[int]]):
     per sample, as the per-element ``weight`` of a mean-reduced loss (e.g. ``BCEWithLogitsLoss``; not
     ``CrossEntropyLoss``, whose ``weight`` is per-class) recovers an unbiased estimate of the population loss.
 
-    :param group_indices: Index list for each group. Defaults to ``None``.
-    :type group_indices: Sequence[Sequence[int]]
-    :param group_onehot: One-hot group memberships of shape ``(n_samples, S)``. Samples whose row is all zeros are
-        never drawn. Defaults to ``None``.
+    :param group_onehot: One-hot group memberships of shape ``(n_samples, S)``; every sample must belong to exactly
+        one group (each row has exactly one 1). Defaults to ``None``.
     :type group_onehot: torch.Tensor
+    :param group_indices: Index list for each group; the lists must be disjoint and together cover every sample.
+        Defaults to ``None``. Exactly one of ``group_onehot`` and ``group_indices`` must be given.
+    :type group_indices: Sequence[Sequence[int]]
     :param batch_size: Number of samples per batch (``B``). Must be divisible by ``S``, and every group must have at
         least ``B // S`` samples; otherwise ``ValueError`` is raised. Defaults to 1.
     :type batch_size: int
@@ -173,8 +174,10 @@ class BalancedBatchSampler(Sampler[list[int]]):
 
     @property
     def group_weights(self) -> torch.Tensor:
-        """Inverse-propensity per-group weight (n_groups * population proportion), to
-        pass as `weight=` to a mean-reduced loss and correct for this sampler's equal
-        per-batch group representation."""
+        """Inverse-propensity per-group weight (n_groups * population proportion), shape
+        ``(S,)``, correcting for this sampler's equal per-batch group representation.
+        Index it per sample (``group_weights[group_id]``) and pass the result as the
+        per-element ``weight`` of a mean-reduced loss; passing the ``(S,)`` tensor itself
+        to e.g. ``CrossEntropyLoss(weight=...)`` would weight classes, not groups."""
         sizes = torch.tensor(self._group_sizes, dtype=torch.float32)
         return self._n_groups * sizes / sizes.sum()

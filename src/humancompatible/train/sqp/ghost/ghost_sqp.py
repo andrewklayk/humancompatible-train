@@ -43,22 +43,49 @@ class GhostConfig:
     exits with code 1. No exception is raised, so the training loop cannot
     catch it. The limit uses :func:`faulthandler.dump_traceback_later`, which
     allows one timer per process, so it replaces any timer the caller has
-    set. ``None`` disables it.
+    set. ``None`` disables it. The κ linear program
+    (:func:`.subproblems.compute_kappa`) is not covered.
+
+    When ``alpha`` (with MLMC) or ``beta`` (without ``solve_relaxed``) is left
+    ``None``, its default is substituted and a warning is printed to stdout.
     """
 
-    alpha: float | None = None      # geometric level parameter p_α ∈ (0, 1)
-    base_batch: int = 1     # level-0 sample count m0; level ℓ uses m0·2^ℓ samples
-    tau: float = 1.0        # QP regularization τ > 0
-    beta: float | None = None      # trust-region bound ||d||_∞ ≤ β
-    rho: float = 0.8        # ghost-penalty radius ρ ∈ (0, β)
-    lambda_: float = 0.5    # ghost-penalty weight λ ∈ (0, 1)
-    gamma0: float = 0.9     # step-size scale; γ^ν = γ0 / ν^p  (γ0 < 1 ⇒ γ^1 < 1)
-    gamma_power: float = 1.0  # decay exponent p; any p ∈ (0.5, 1] gives Σγ=∞, Σγ²<∞
+    #: MLMC geometric level parameter α ∈ (0, 1). Must be None unless
+    #: ``monte_carlo_sampling``, where None means 0.9.
+    alpha: float | None = None
+    #: Level-0 sample count m0: with MLMC, the base term uses m0 fresh samples
+    #: and level N compares a fine batch of m0·2^(N+1) samples with its two
+    #: halves. Without MLMC, the number of
+    #: samples drawn per step in the self-contained mode. Unused when tensors
+    #: are passed to :meth:`GhostSQP.step`.
+    base_batch: int = 1
+    #: QP regularization τ > 0.
+    tau: float = 1.0
+    #: Trust-region bound ||d||_∞ ≤ β. Must be None if ``solve_relaxed``,
+    #: otherwise None means 10.0.
+    beta: float | None = None
+    #: Ghost-penalty radius ρ > 0, at most β.
+    rho: float = 0.8
+    #: Ghost-penalty weight λ ∈ (0, 1).
+    lambda_: float = 0.5
+    #: Step-size scale; γ^ν = γ0 / ν^p (γ0 < 1 ⇒ γ^1 < 1).
+    gamma0: float = 0.9
+    #: Decay exponent p; any p ∈ (0.5, 1] gives Σγ = ∞, Σγ² < ∞.
+    gamma_power: float = 1.0
+    #: Solver name passed to ``qpsolvers``.
     qp_solver: str = "osqp"
-    qp_time_limit: float | None = None  # hard wall-clock limit [s] per subproblem; exits the process on timeout (see class docstring)
-    solve_dual: bool = True # whether to solve the primal or dual problem
-    solve_relaxed: bool = True # whether to ignore the beta constraint in the subproblem (faster solution, but not equal to the proposed stochastic ghost method)
-    monte_carlo_sampling: bool = False # whether to use monte carlo sampling or not (if false, uses base_batch samples) 
+    #: Hard wall-clock limit [s] per subproblem; exits the process on timeout
+    #: (see above).
+    qp_time_limit: float | None = None
+    #: Solve the dual of the direction QP (True) or the primal (False).
+    solve_dual: bool = True
+    #: Drop the trust-region constraint ||d||_∞ ≤ β from the subproblem: faster,
+    #: but not the method of the paper.
+    solve_relaxed: bool = True
+    #: Estimate the direction with randomized MLMC (the paper's unbiased
+    #: estimator; requires ``objective_fn``/``constraint_fns``). If False, a
+    #: single solve on one batch.
+    monte_carlo_sampling: bool = False
 
     def __post_init__(self):
         if self.alpha is not None and self.monte_carlo_sampling is False:
@@ -106,7 +133,8 @@ class GhostSQP:
 
     **As a self-contained loop.** Pass ``objective_fn``, ``constraint_fns`` and
     ``sampler``; :meth:`step` then draws its own batches and :meth:`train` runs
-    the iterations. MLMC (``cfg.monte_carlo_sampling=True``) requires this mode.
+    the iterations. MLMC (``cfg.monte_carlo_sampling=True``), i.e. the
+    paper's method, requires this mode.
 
     :param net: Model whose trainable parameters are updated in place.
     :type net: torch.nn.Module
@@ -116,8 +144,9 @@ class GhostSQP:
     :type objective_fn: Callable | None; defaults to None
     :param constraint_fns: One ``callable(net, batch) -> scalar tensor`` per
         constraint :math:`c_i \le 0`, or a single
-        ``callable(net, batch) -> (m,) tensor`` (preferable for large :math:`m`;
-        see :func:`.oracle.evaluate_oracle`), or ``None`` to pass the
+        ``callable(net, batch) -> (m,) tensor`` (preferable for large :math:`m`,
+        as it needs one forward pass instead of :math:`m`; see
+        :func:`.oracle.evaluate_oracle`), or ``None`` to pass the
         constraints to :meth:`step`.
     :type constraint_fns: Callable | Sequence[Callable] | None; defaults to None
     :param sampler: Source of fresh i.i.d. mini-batches (see :mod:`.sampler`);
@@ -171,7 +200,26 @@ class GhostSQP:
             i += k
 
     def step(self, loss=None, constraints=None):
-        """Perform one major SA iteration; returns a diagnostics dict."""
+        """Perform one major SA iteration, updating the model's parameters in place.
+
+        :param loss: Scalar mean objective on the current batch, with its
+            autograd graph. Pass it together with ``constraints``; if either is
+            ``None``, the batch is drawn from ``sampler`` and evaluated with
+            ``objective_fn`` / ``constraint_fns`` instead. Passing tensors with
+            MLMC enabled raises ``ValueError``. Gradients are taken with
+            :func:`torch.autograd.grad`, which consumes the graph; ``.grad`` is
+            neither read nor zeroed, so do not call ``.backward()`` yourself.
+        :param constraints: Tensor of the :math:`m` constraint values
+            :math:`c_i \\le 0` (any shape; flattened), with its autograd graph.
+            Unlike the dual optimizers, lists and mappings are not accepted.
+        :return: Diagnostics dict with keys ``iter``, ``gamma``, ``step_norm``,
+            ``kappa``, ``constraint_values``, and ``N``, ``p_N``,
+            ``n_samples``, ``fine_batch``. With MLMC, ``N`` is the sampled level
+            and ``p_N`` its probability, and ``kappa`` / ``constraint_values``
+            come from the fine batch; without MLMC, ``N``, ``n_samples`` and
+            ``fine_batch`` all hold ``base_batch`` (``None`` when tensors are
+            passed) and ``p_N`` is 1.
+        """
         self._nu += 1
         gamma = self.gamma(self._nu)
         d, info = direction(
@@ -190,7 +238,15 @@ class GhostSQP:
         return info
 
     def train(self, n_iters, callback=None):
-        """Run ``n_iters`` SA iterations; returns the list of per-step infos."""
+        """Run ``n_iters`` SA iterations; returns the list of per-step infos.
+
+        Only in the self-contained mode (``objective_fn``, ``constraint_fns``
+        and ``sampler`` given).
+
+        :param n_iters: Number of iterations.
+        :param callback: Optional ``callable(info)``, called after every step
+            with that step's diagnostics dict (see :meth:`step`).
+        """
         history = []
         for _ in range(n_iters):
             info = self.step()
