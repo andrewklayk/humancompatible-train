@@ -6,7 +6,7 @@ import torch
 from torch.utils.data import DataLoader, TensorDataset
 from torch.nn.functional import binary_cross_entropy as bce
 # fairness
-from humancompatible.train.fairness.constraints import demographic_parity, equalized_odds
+from humancompatible.train.fairness.constraints import demographic_parity, equal_opportunity
 from humancompatible.train.fairness.utils import BalancedBatchSampler, ProportionalBatchSampler
 # experiment
 from model import BaseClassifier, FairnessClassifier
@@ -56,7 +56,7 @@ def main(cfg: DictConfig):
     )
 
     # dual optimizer
-    dual_opt = instantiate(cfg.method.dual, m = len(c_bound))
+    dual_opt = instantiate(cfg.method.dual, m = g_tr.shape[1])
 
     #### run ####
     history_df = train(
