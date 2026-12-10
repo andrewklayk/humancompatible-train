@@ -13,7 +13,7 @@ Guides to the theory and the main APIs, and complete examples you can run.
       The constrained problem, its stochastic estimates, primal-dual updates, and how the
       package implements them.
 
-   .. grid-item-card:: :octicon:`rocket;1.5em` Basic usage: fairness
+   .. grid-item-card:: :octicon:`rocket;1.5em` Getting started
       :link: basic_usage
       :link-type: doc
 
@@ -55,7 +55,7 @@ Guides to the theory and the main APIs, and complete examples you can run.
    :maxdepth: 1
 
    Constrained Optimization Overview <copt_overview>
-   Basic Usage: Fairness <basic_usage>
+   Getting Started <basic_usage>
    Ghost-Penalty SQP <ghost_sqp_fairness>
    Fairness Constraints and Samplers <fairness>
    Physics-Informed Networks <learn_PDE>

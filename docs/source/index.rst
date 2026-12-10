@@ -21,7 +21,7 @@ humancompatible.train
               physical constraints to an existing training loop with a few lines of code.
             </p>
             <div class="hc-hero-actions">
-              <a class="hc-btn hc-btn--primary" href="getting_started.html">Get started <span aria-hidden="true">&rarr;</span></a>
+              <a class="hc-btn hc-btn--primary" href="tutorials/basic_usage.html">Get started <span aria-hidden="true">&rarr;</span></a>
               <a class="hc-btn hc-btn--secondary" href="tutorials/index.html">Tutorials</a>
               <a class="hc-btn hc-btn--secondary" href="https://github.com/humancompatible/train">GitHub</a>
             </div>
@@ -232,7 +232,6 @@ and the SPBM paper if you use ``PBM``:
    :hidden:
 
    Install <install>
-   Get Started <getting_started>
    Tutorials <tutorials/index>
    API Reference <api_reference/index>
    Support <support>
