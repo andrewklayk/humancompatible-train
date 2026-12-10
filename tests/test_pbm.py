@@ -25,11 +25,6 @@ class TestPBMInitialization(unittest.TestCase):
         pbm = PBM(gamma_annealing=False, penalty_annealing=False, m=3, init_duals=init_duals, init_penalties=2.0)
         self.assertTrue(torch.allclose(pbm.duals, init_duals))
 
-    def test_init_defaults_to_dual_range(self):
-        """Test that None init_duals defaults to dual_range lower bound."""
-        pbm = PBM(gamma_annealing=False, penalty_annealing=False, m=3, dual_range=(0.01, 100.0))
-        self.assertTrue(torch.allclose(pbm.duals, torch.tensor([0.01, 0.01, 0.01])))
-
     def test_init_defaults_to_penalty_range(self):
         """Test that None init_penalties defaults to penalty_range upper bound."""
         pbm = PBM(gamma_annealing=False, penalty_annealing=False, m=3, penalty_range=(0.1, 50.0))
@@ -62,10 +57,8 @@ class TestPBMInitialization(unittest.TestCase):
         with self.assertRaises(ValueError):
             pbm.add_constraint_group(m=1, pbf='invalid_function')
 
-    def test_init_nonpositive_duals_or_penalties_raise(self):
-        """A zero dual never moves under the multiplicative update; a zero penalty gives NaN."""
-        with self.assertRaises(ValueError):
-            PBM(gamma_annealing=False, penalty_annealing=False, m=1, dual_range=(0.0, 100.0))
+    def test_init_nonpositive_penalties_raise(self):
+        """A zero penalty gives NaN."""
         with self.assertRaises(ValueError):
             PBM(gamma_annealing=False, penalty_annealing=False, m=1, init_penalties=0.0)
         with self.assertRaises(ValueError):

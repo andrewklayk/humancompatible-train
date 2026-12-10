@@ -16,6 +16,9 @@ from .barrier import (
 )
 from .base import DualOptimizer
 
+# Initial value of the duals when init_duals is not given.
+DEFAULT_INIT_DUALS = 0.1
+
 
 class PBM(DualOptimizer):
     def __init__(
@@ -28,7 +31,7 @@ class PBM(DualOptimizer):
         pbf: str = "quadratic_logarithmic",
         init_duals: float | Tensor = None,
         init_penalties: float | Tensor = None,
-        dual_range: Tuple[float, float] = (1e-9, 100.0),
+        dual_range: Tuple[float, float] = (1e-5, 100.0),
         penalty_range: Tuple[float, float] = (0.1, 1.0),
         device=None,
         primal_update_process_length=1,  # length of the primal update process - if =1, is the original algorithm,
@@ -134,10 +137,12 @@ class PBM(DualOptimizer):
         if m is None:
             m = torch.as_tensor(init_duals).numel()
 
-        # Duals default to the lower end of their range (they must stay strictly
-        # positive), penalties to the upper end of theirs.
+        # Duals start at DEFAULT_INIT_DUALS, not at the lower end of their range:
+        # the multiplicative update grows a dual only geometrically, so a dual
+        # started near the floor takes thousands of steps to have any effect.
+        # Penalties default to the upper end of their range.
         if init_duals is None:
-            init_duals = dual_range[0]
+            init_duals = max(DEFAULT_INIT_DUALS, dual_range[0])
         if init_penalties is None:
             init_penalties = penalty_range[1]
         for label, value in (
@@ -232,7 +237,7 @@ class PBM(DualOptimizer):
         :type penalty_update: str
         :param pbf: Penalty-Barrier Function to use. Must be one of `quadratic_logarithmic`, `quadratic_reciprocal`.
         :type pbf: str
-        :param init_duals: Initial values for the dual variables in this group. Defaults to dual lower bound for all.
+        :param init_duals: Initial values for the dual variables in this group. Defaults to 0.1, or to the dual lower bound if that is larger.
         :type init_duals: float | Tensor
         :param init_penalties: Initial values for the penalty variables in this group. Defaults to penalty upper bound for all.
         :type init_penalties: float | Tensor
@@ -475,7 +480,7 @@ PBM.__doc__ = r"""
     :type penalty_update: str
     :param pbf: Penalty-Barrier Function to use. Must be one of `quadratic_logarithmic`, `quadratic_reciprocal`, `augmented_lagrangian`
     :type pbf: str
-    :param init_duals: Initial values for the dual variables. Defaults to dual lower bound for all.
+    :param init_duals: Initial values for the dual variables. Defaults to 0.1, or to the dual lower bound if that is larger.
     :type init_duals: float | Tensor
     :param init_penalties: Initial values for the penalty variables. Defaults to the penalty upper bound for all.
     :type init_penalties: float | Tensor
