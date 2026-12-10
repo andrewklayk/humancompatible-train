@@ -90,6 +90,12 @@ The two steps above are performed by two optimizers:
 - **Any PyTorch optimizer**, such as SGD or Adam, performs the primal step on the
   surrogate.
 
+Optionally, the primal optimizer can be wrapped in ``MoreauEnvelope``. Before each primal
+step, it adds the gradient of the proximal term :math:`\frac{\mu}{2} \|x - z\|^2`, which pulls
+the weights towards :math:`z`, an exponential moving average of past iterates,
+:math:`z \leftarrow (1 - \beta)\, z + \beta\, x_k`. This proximal smoothing is used by smoothed
+primal-dual methods, and it works with any dual optimizer. 
+
 The dual optimizers differ in the surrogate they return and in how they update the dual
 variables:
 
