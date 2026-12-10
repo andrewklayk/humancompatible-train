@@ -42,9 +42,9 @@ The two methods to override
 Example: dual gradient ascent
 -----------------------------
 
-The simplest Lagrangian method uses
-:math:`\mathcal{L}(\theta, \lambda) = f(\theta) + \lambda^T c(\theta)` and updates the
-multipliers by gradient ascent, :math:`\lambda \leftarrow \lambda + \eta\, c(\theta)`:
+The simplest Lagrangian method uses the sampled Lagrangian
+:math:`\bar{\mathcal{L}}(x, y) = \bar f(x) + y^\top \bar g(x)` and updates the multipliers by
+gradient ascent, :math:`y \leftarrow y + \eta_\text{dual}\, \bar g(x)`:
 
 .. code-block:: python
 
