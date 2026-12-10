@@ -37,6 +37,12 @@ Guides to the theory and the main APIs, and complete examples you can run.
 
       Recover a causal graph from data, with acyclicity as an equality constraint.
 
+   .. grid-item-card:: :octicon:`beaker;1.5em` Physics-informed networks
+      :link: learn_PDE
+      :link-type: doc
+
+      Solve a Poisson equation with the boundary conditions as constraints.
+
    .. grid-item-card:: :octicon:`tools;1.5em` Custom dual optimizers
       :link: custom_algorithms
       :link-type: doc
@@ -58,5 +64,6 @@ Guides to the theory and the main APIs, and complete examples you can run.
    Fairness Constraints and Samplers <fairness>
    Ghost-Penalty SQP <ghost_sqp_fairness>
    DAG Structure Learning <learn_DAG>
+   Physics-Informed Networks <learn_PDE>
    Custom Dual Optimizers <custom_algorithms>
    Tips and Tricks <tips>

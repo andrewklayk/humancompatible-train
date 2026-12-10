@@ -167,13 +167,14 @@ Start from a tutorial in the docs, or open one of the notebooks in the repositor
          Tutorial :octicon:`arrow-right`
 
    .. grid-item-card:: Physics-informed networks
-      :link: https://github.com/humancompatible/train/blob/main/examples/learn_PDE.ipynb
+      :link: tutorials/learn_PDE
+      :link-type: doc
 
       Solve an anisotropic Poisson equation with boundary conditions as constraints.
 
       .. card-footer::
 
-         Notebook :octicon:`link-external`
+         Tutorial :octicon:`arrow-right`
 
    .. grid-item-card:: DAG structure learning
       :link: tutorials/learn_DAG
