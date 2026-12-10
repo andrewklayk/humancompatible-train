@@ -1,39 +1,47 @@
 import numpy as np
 import torch
 from torch.utils.data import Sampler
-from typing import Iterable, Optional
+from typing import Optional, Sequence
 
 from .balanced_batch_sampler import to_group_indices
 
 class ProportionalBatchSampler(Sampler[list[int]]):
     """
-    A Sampler that yields batches whose group composition matches the groups' proportions in the data
-    (stratified sampling). With group sizes`size_g`, total`T`and batch size`B`, group`g`contributes
-   `n_g ≈ B * size_g / T`samples to every batch, with`sum n_g = B`and`n_g >= 1`so no group vanishes from a
-    batch. Slots are allocated greedily to minimise the epoch length (Adams' apportionment method).
-    Batches are shuffled, so samples of one group are NOT contiguous.
+    A batch sampler that yields batches whose group composition matches the groups' proportions in the
+    data (stratified sampling). It yields whole batches (lists of indices), so pass it to
+    ``DataLoader(batch_sampler=...)``, not ``sampler=``.
 
-    An epoch lasts`max_g ceil(size_g / n_g)`batches (close to`T // B`), so every sample is seen at least once;
-    groups that run out are re-shuffled, so samples of oversampled (small) groups repeat within an epoch.
+    With group sizes ``size_g``, total ``T`` and batch size ``B``, group ``g`` contributes
+    ``n_g ≈ B * size_g / T`` samples to every batch, with ``sum n_g = B`` and ``n_g >= 1`` so no group
+    vanishes from a batch. Slots are allocated greedily to minimise the epoch length (Adams' apportionment
+    method). Batches are shuffled, so samples of one group are NOT contiguous.
 
-    Rounding makes the batch slightly mis-represent groups; the`group_weights`property
-    (`B * size_g / (T * n_g)`, close to 1) corrects for it when passed as the`weight`argument of a
-    mean-reduced loss.
+    An epoch lasts ``max_g ceil(size_g / n_g)`` batches (close to ``T // B``), so every sample is seen at
+    least once; groups that run out are re-shuffled, so samples of oversampled (small) groups repeat within
+    an epoch. Unlike :class:`BalancedBatchSampler`, a sample can occasionally appear twice in the same
+    batch, where one shuffle of its group ends and the next begins.
 
-    :param group_onehot: Tensor of one-hot-encoded group memberships of shape`(N, S)`. Defaults to`None`.
+    Rounding makes the batch slightly mis-represent groups; the ``group_weights`` property
+    (``B * size_g / (T * n_g)``, close to 1) corrects for it when passed, indexed per sample, as the
+    per-element ``weight`` of a mean-reduced loss.
+
+    :param group_onehot: Tensor of one-hot-encoded group memberships of shape ``(N, S)``; every sample must
+        belong to exactly one group (each row has exactly one 1). Defaults to ``None``.
     :type group_onehot: torch.Tensor
-    :param group_indices: List of indices for each group. Defaults to`None`.
-    :type group_indices: Iterable[Iterable[int]]
+    :param group_indices: Index list for each group; the lists must be disjoint and together cover every
+        sample. Defaults to ``None``. Exactly one of ``group_onehot`` and ``group_indices`` must be given.
+    :type group_indices: Sequence[Sequence[int]]
     :param batch_size: Number of samples per batch; must be at least the number of groups. Defaults to 1.
     :type batch_size: int
-    :param generator: Optional ``torch.Generator`` for reproducible sampling; shuffles are drawn on its device.
+    :param generator: Optional ``torch.Generator`` for reproducible sampling; shuffles are drawn on its
+        device. When ``None``, the global RNG on torch's default device is used.
     :type generator: torch.Generator
     """
 
     def __init__(
         self,
         group_onehot: Optional[torch.Tensor] = None,
-        group_indices: Optional[Iterable[Iterable[int]]] = None,
+        group_indices: Optional[Sequence[Sequence[int]]] = None,
         batch_size: int = 1,
         generator: Optional[torch.Generator] = None,
     ):
@@ -78,6 +86,8 @@ class ProportionalBatchSampler(Sampler[list[int]]):
 
     @property
     def group_weights(self) -> torch.Tensor:
-        """Per-group weight (true share / batch share) correcting the rounding in the batch composition."""
+        """Per-group weight (true share / batch share), shape ``(S,)``, correcting the rounding in the
+        batch composition. Index it per sample (``group_weights[group_id]``) and pass the result as the
+        per-element ``weight`` of a mean-reduced loss."""
         share = self.batch_size * self._group_sizes / self._group_sizes.sum()
         return torch.tensor(share / self._n_per_group, dtype=torch.float32)

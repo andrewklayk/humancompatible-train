@@ -1,7 +1,9 @@
 """
 The two convex subproblems solved at every iterate of the Ghost-penalty SQP
 method (Facchinei & Kungurtsev, 2025). Both are solved exactly, in the full
-n-dimensional primal space, as written in the paper.
+n-dimensional space. ``solve_subproblem`` can also solve the QP through its
+dual and/or without the trust region (see its options; :class:`.GhostConfig`
+enables both by default, which departs from the paper).
 
 * ``compute_kappa``    -- the ghost-penalty relaxation κ(x), Eq. (4), via an LP.
 * ``solve_subproblem`` -- the search-direction QP, Eq. (3), via ``qpsolvers``.
@@ -35,8 +37,9 @@ def compute_kappa(
 
         min_{t,d} t   s.t.   C_i + ∇C_i^T d ≤ t,   t ≥ 0,   -ρ ≤ d ≤ ρ .
 
-    The relaxation inflates the right-hand side of the QP (3) just enough that
-    its feasible region is always non-empty.
+    The relaxation inflates the right-hand side of the QP (3) so that its
+    feasible region is always non-empty: κ(x) is at least the LP value, which
+    some d with ||d||_∞ ≤ ρ ≤ β attains (exactly that value only at λ = 1).
     """
     cval = np.asarray(cval, dtype=float)
     cgrad = np.asarray(cgrad, dtype=float)
@@ -82,7 +85,13 @@ def solve_subproblem(
                ||d||_∞ ≤ β                          (box bounds)
 
     Cast into ``qpsolvers`` form  min ½ dᵀQ d + cᵀd  s.t.  A d ≤ b,  lb ≤ d ≤ ub
-    with Q = τ I (diagonal), c = ∇F, A = ∇C, b = κ e − C.
+    with Q = τ I (diagonal), c = ∇F, A = ∇C, b = κ e − C. The rows of A and b
+    are normalized first, which leaves the feasible set unchanged.
+
+    ``solve_relaxed=True`` drops the box ||d||_∞ ≤ β (``beta`` may then be
+    None). ``solve_dual=True`` instead solves the dual
+    min_{y ≥ 0} ½ yᵀ(A Aᵀ/τ) y + (A c/τ + b)ᵀ y, with the box rows appended
+    to A unless relaxed, and recovers d = −(Aᵀ y + c)/τ.
 
     Returns the direction ``d`` as an (n,) ndarray; raises if the solver fails.
     """

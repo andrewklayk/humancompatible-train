@@ -13,6 +13,10 @@ class MoreauEnvelope(Optimizer):
     param groups added to the wrapped optimizer later are covered too. Any other
     attribute is delegated to the wrapped optimizer.
 
+    :meth:`state_dict` / :meth:`load_state_dict` cover only the wrapped optimizer:
+    the prox centres are not checkpointed, so they restart at the current iterate
+    when training resumes.
+
     :param optimizer: The primal optimizer to wrap.
     :type optimizer: torch.optim.Optimizer
     :param mu: Smoothing multiplier; defaults to 2.0.
@@ -44,6 +48,8 @@ class MoreauEnvelope(Optimizer):
         self.blacklist = blacklist or []
 
     def step(self) -> None:
+        """Add :math:`\\mu(\\theta - z)` to each parameter's gradient, then step the
+        wrapped optimizer. Unlike :meth:`torch.optim.Optimizer.step`, takes no closure."""
         update_z = self.iter + 1 == self.primal_update_process_length
         with torch.no_grad():
             for i, param_group in enumerate(self.optimizer.param_groups):
@@ -96,9 +102,11 @@ class MoreauHook:
     you call ``step()`` on, so LR schedulers, ``state_dict`` and pickling need no
     special handling. Call ``self.handle.remove()`` to switch the smoothing off.
 
-    shortcut: prox centres ``_z`` are not checkpointed (as in :class:`MoreauEnvelope`);
-    add a ``state_dict`` here if resuming must restore them.
+    The prox centres are not checkpointed (as in :class:`MoreauEnvelope`), so they
+    restart at the current iterate when training resumes.
     """
+
+    # shortcut: add a state_dict here if resuming must restore the prox centres _z.
 
     def __init__(
         self,

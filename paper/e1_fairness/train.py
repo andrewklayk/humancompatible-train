@@ -56,7 +56,7 @@ def main(cfg: DictConfig):
     )
 
     # dual optimizer
-    dual_opt = instantiate(cfg.method.dual, m = len(c_bound))
+    dual_opt = instantiate(cfg.method.dual, m = g_tr.shape[1])
 
     #### run ####
     history_df = train(

@@ -1,5 +1,5 @@
 """
-Stochastic-approximation (SAA) oracle for the Ghost-penalty SQP method.
+Sample-average-approximation (SAA) oracle for the Ghost-penalty SQP method.
 
 Given a minibatch, returns the sample-average-approximation of the quantities
 that define subproblem (22) in Facchinei & Kungurtsev (2025):
@@ -43,7 +43,15 @@ def evaluate_oracle_from_tensors(
         objective: torch.Tensor,
         constraints: torch.Tensor
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Evaluate the oracle: objective gradient and constraint Jacobian"""
+    """Evaluate the oracle from already computed values.
+
+    :param model: Model whose trainable parameters are differentiated.
+    :param objective: Scalar (mean) objective, with its autograd graph.
+    :param constraints: Constraint values :math:`c_i \\le 0`, any shape
+        (flattened to :math:`m`), with their autograd graph.
+    :return: ``(grad_f, cval, cgrad)`` as ndarrays of shapes ``(n,)``,
+        ``(m,)`` and ``(m, n)``. The Jacobian comes from one batched backward.
+    """
 
     # frozen params get no autograd graph; parameters() order keeps this aligned with _apply_direction
     params = [p for p in model.parameters() if p.requires_grad]
@@ -52,8 +60,7 @@ def evaluate_oracle_from_tensors(
     grad_f = _flat_grad(objective, params, retain_graph=True)
     n = grad_f.shape[0]
     
-    # constraints (if passed as a single tensor)
-    # if isinstance(constraints, torch.Tensor):
+    # constraint Jacobian from one batched backward
     m = constraints.numel()
     grads = torch.autograd.grad(
         constraints.reshape(-1),
@@ -78,27 +85,19 @@ def evaluate_oracle(
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Evaluate the SAA objective gradient, constraint values and Jacobian.
 
-    Parameters
-    ----------
-    net : torch.nn.Module
-        The model whose parameters x are being optimized.
-    objective_fn : callable(net, batch) -> scalar tensor
-        Mean objective loss over ``batch`` (its gradient is the SAA average of
-        ``∇f``).
-    constraint_fns : sequence of callable(net, batch) -> scalar tensor, or
-        a single callable(net, batch) -> (m,) tensor
-        Each returns the mean of constraint ``c_i`` over ``batch``; the
-        constraint is interpreted as ``c_i(x) <= 0``. The vector form shares
-        one forward pass and gets the Jacobian from one batched backward.
-    batch : object
-        Whatever ``objective_fn`` / ``constraint_fns`` consume (e.g. an
-        ``(X, y)`` tuple). The same ``batch`` is fed to every function.
-
-    Returns
-    -------
-    grad_f : (n,) ndarray
-    cval   : (m,) ndarray
-    cgrad  : (m, n) ndarray
+    :param net: The model whose parameters x are being optimized.
+    :type net: torch.nn.Module
+    :param objective_fn: ``callable(net, batch) -> scalar tensor``: the mean
+        objective over ``batch`` (its gradient is the SAA average of ``∇f``).
+    :param constraint_fns: A sequence of ``callable(net, batch) -> scalar
+        tensor``, or a single ``callable(net, batch) -> (m,) tensor``. Each
+        returns the mean of constraint ``c_i`` over ``batch``, interpreted as
+        ``c_i(x) <= 0``. Both forms get the Jacobian from one batched backward;
+        the vector form also shares one forward pass.
+    :param batch: Whatever ``objective_fn`` / ``constraint_fns`` consume (e.g.
+        an ``(X, y)`` tuple). The same ``batch`` is fed to every function.
+    :return: ``(grad_f, cval, cgrad)`` as ndarrays of shapes ``(n,)``,
+        ``(m,)`` and ``(m, n)``.
     """
 
     if callable(constraint_fns):
@@ -109,32 +108,5 @@ def evaluate_oracle(
     fval = objective_fn(net, batch)
 
     grad_f, cval, cgrad = evaluate_oracle_from_tensors(net, fval, cvals)
-
-    # grad_f = _flat_grad(objective_fn(net, batch), params)
-    # n = grad_f.shape[0]
-
-    # if constraint_fns passed as a single R^n -> R^m function instead of a list of scalar functions,
-    # we can use is_grads_batched=True to do a single backward pass instead of m
-    # if callable(constraint_fns):
-    #     c = constraint_fns(net, batch).reshape(-1) # reshape to flatten
-    #     m = c.numel()
-    #     grads = torch.autograd.grad(
-    #         c, params, grad_outputs=torch.eye(m, dtype=c.dtype, device=c.device),
-    #         is_grads_batched=True, allow_unused=True,
-    #     )
-    #     cgrad = torch.cat([
-    #         (p.new_zeros(m, p.numel()) if g is None else g.reshape(m, -1))
-    #         for p, g in zip(params, grads)
-    #     ], dim=1)
-    #     return grad_f, c.detach().cpu().numpy().astype(float), cgrad.detach().cpu().numpy().astype(float)
-
-    # m = len(constraint_fns)
-
-    # cval = np.empty(m, dtype=float)
-    # cgrad = np.empty((m, n), dtype=float)
-    # for i, c_fn in enumerate(constraint_fns):
-    #     c = c_fn(net, batch)
-    #     cval[i] = float(c.detach().cpu())
-    #     cgrad[i] = _flat_grad(c, params)
 
     return grad_f, cval, cgrad

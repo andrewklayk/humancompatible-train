@@ -37,8 +37,8 @@ class PBM(DualOptimizer):
         primal_update_process_length=1,  # length of the primal update process - if =1, is the original algorithm,
         gamma_annealing=False,
         penalty_annealing=False,
-        epoch_length=None,  # set this if gamma_annealing=True,
-        rho=None,  # only should be set if penalty_update == 'alm'; is equal to the penalty multiplier of the ALM; by default rho = 2.0
+        epoch_length=None,  # required if gamma_annealing or penalty_annealing
+        rho=None,  # only used if penalty_update == 'alm': p = rho * lambda (ALM's penalty is 1/rho); by default rho = 2.0
         process_group: Optional[dist.ProcessGroup] = None,
         name: Optional[str] = None,
     ) -> None:
@@ -69,7 +69,7 @@ class PBM(DualOptimizer):
         if self.gamma_annealing:
 
             def gamma_schedule(step_num, gamma0, k0=None):
-                # (1 - gamma_k) decays like 1/k  ->  gamma_k -> 1, never equals 1
+                # (1 - gamma_k) decays like 1/sqrt(k)  ->  gamma_k -> 1, never equals 1
                 # at k=0 returns gamma0; k0 sets how fast it climbs
                 if k0 is None:
                     k0 = 1.0 / (1.0 - gamma0)  # makes gamma_0 == gamma0 exactly
@@ -231,21 +231,21 @@ class PBM(DualOptimizer):
 
         :param m: Number of constraints in this group (determines the number of dual variables to add)
         :type m: int
-        :param kappa: Multiplier for penalty update (K1 or K2). If None, inherits from parent. For adaptive penalty update, values close to 1 correspond to high "momentum".
+        :param kappa: Penalty multiplier :math:`\\kappa` of the ``dimin`` and ``dimin_adapt`` penalty updates; ignored by ``const`` and ``alm``. If None, inherits from parent. For ``dimin_adapt``, values close to 1 correspond to high "momentum".
         :type kappa: float
         :param penalty_update: Penalty update strategy; must be one of `dimin`, `dimin_adapt`, `const`, `alm`. If None, inherits from parent.
         :type penalty_update: str
-        :param pbf: Penalty-Barrier Function to use. Must be one of `quadratic_logarithmic`, `quadratic_reciprocal`.
+        :param pbf: Penalty-Barrier Function to use. Must be one of ``quadratic_logarithmic``, ``quadratic_reciprocal``, ``augmented_lagrangian``. If None, inherits from parent.
         :type pbf: str
-        :param init_duals: Initial values for the dual variables in this group. Defaults to 0.1, or to the dual lower bound if that is larger.
+        :param init_duals: Initial values for the dual variables in this group; must be > 0. Defaults to 0.1, or to the dual lower bound if that is larger.
         :type init_duals: float | Tensor
-        :param init_penalties: Initial values for the penalty variables in this group. Defaults to penalty upper bound for all.
+        :param init_penalties: Initial values for the penalty variables in this group; must be > 0. Defaults to penalty upper bound for all.
         :type init_penalties: float | Tensor
         :param momentum: Deprecated and ignored. The dual smoothing factor `gamma` is a property of the optimizer, not of a group.
         :type momentum: float
         :param primal_update_process_length: Length of the primal update process for this group. If 1 (default), uses original algorithm variant.
         :type primal_update_process_length: int
-        :param rho: ALM penalty multiplier; only used when `penalty_update='alm'`.
+        :param rho: Penalty multiplier for ``penalty_update='alm'`` (:math:`\\mathbf{p} = \\rho \\pmb{\\lambda}`); ignored otherwise. If None, inherits from parent, except when ``penalty_update='alm'`` is passed explicitly, which falls back to 2.0.
         :type rho: float
         :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
         :type name: str
@@ -454,12 +454,30 @@ penalty_updates = {
 
 
 PBM.__doc__ = r"""
-    A Dual Optimizer that works on the dual maximization tasks according to the Penalty-Barrier Method rule. Creates and updates dual variables.
+    A Dual Optimizer that works on the dual maximization tasks according to the Penalty-Barrier Method rule. Creates and updates dual variables and per-constraint penalties.
+    Reference: https://arxiv.org/abs/2605.18618
+
+    With multipliers :math:`\pmb{\lambda}`, penalties :math:`\mathbf{p}` and
+    penalty-barrier function :math:`\varphi` (``pbf``):
 
     .. math::
-        \mathcal{L}(\theta; \pmb{\lambda}, \mathbf{p}) = f(\theta) + \sum_i \lambda_i p_i \varphi \left( \frac{c_i(\theta)}{p_i} \right)
+        \mathcal{L}_t = f_t(\theta_t) + \sum_i \lambda_{t,i} \, p_{t,i} \, \varphi \left( \frac{c_{t,i}(\theta_t)}{p_{t,i}} \right)
 
         \pmb{\lambda}_{t+1} \leftarrow \gamma \pmb{\lambda}_t + (1 - \gamma) \pmb{\lambda}_t \varphi' \left( \frac{\mathbf{c}_t}{\mathbf{p}_t} \right)
+
+    Unlike the other dual optimizers, the surrogate uses the *pre*-update
+    :math:`\pmb{\lambda}_t, \mathbf{p}_t`, so the multipliers it applies do not
+    depend on the constraint estimate they multiply. After the dual step the
+    penalties are updated according to ``penalty_update``, with :math:`\kappa` =
+    ``kappa``, and clamped to ``penalty_range``:
+
+    * ``const``: :math:`\mathbf{p}_{t+1} = \mathbf{p}_t`
+    * ``dimin``: :math:`\mathbf{p}_{t+1} = \kappa \mathbf{p}_t`
+    * ``dimin_adapt``: :math:`\mathbf{p}_{t+1} = \kappa \mathbf{p}_t + (1 - \kappa) \mathbf{p}_t / \varphi'(\mathbf{c}_t)`
+    * ``alm``: :math:`\mathbf{p}_{t+1} = \rho \pmb{\lambda}_{t+1}`, with :math:`\rho` = ``rho``
+
+    Wrapping the primal optimizer in :class:`~.moreau.MoreauEnvelope` (or
+    :class:`~.moreau.MoreauHook`) gives the smoothed method, SPBM.
 
     .. note::
 
@@ -472,32 +490,34 @@ PBM.__doc__ = r"""
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
-    :param kappa: Multiplier for penalty update (K1 or K2). For K2 (adaptive penalty update), values close to 1 correspond to a high "momentum". For penalty_update=`alm`, kappa is ignored.
+    :param kappa: Penalty multiplier :math:`\kappa` of the ``dimin`` and ``dimin_adapt`` penalty updates; ignored by ``const`` and ``alm``. For ``dimin_adapt``, values close to 1 correspond to a high "momentum".
     :type kappa: float
-    :param gamma: Multiplier for dual parameter update. Values close to 1 correspond to a high "momentum".
+    :param gamma: Smoothing factor :math:`\gamma` of the dual update. Values close to 1 correspond to a high "momentum".
     :type gamma: float
-    :param penalty_update: Penalty update strategy; must be one of `dimin`,`dimin_adapt`,`const`,`alm`. Defaults to`dimin_adapt`.
+    :param penalty_update: Penalty update strategy; must be one of ``dimin``, ``dimin_adapt``, ``const``, ``alm``. Defaults to ``dimin_adapt``.
     :type penalty_update: str
-    :param pbf: Penalty-Barrier Function to use. Must be one of `quadratic_logarithmic`, `quadratic_reciprocal`, `augmented_lagrangian`
+    :param pbf: Penalty-Barrier Function to use. Must be one of ``quadratic_logarithmic`` (default), ``quadratic_reciprocal``, ``augmented_lagrangian``; see :mod:`~humancompatible.train.dual_optim.barrier`.
     :type pbf: str
-    :param init_duals: Initial values for the dual variables. Defaults to 0.1, or to the dual lower bound if that is larger.
+    :param init_duals: Initial values for the dual variables; must be > 0. Defaults to 0.1, or to the dual lower bound if that is larger.
     :type init_duals: float | Tensor
-    :param init_penalties: Initial values for the penalty variables. Defaults to the penalty upper bound for all.
+    :param init_penalties: Initial values for the penalty variables; must be > 0. Defaults to the penalty upper bound for all.
     :type init_penalties: float | Tensor
-    :param dual_range: Safeguarding range for dual variables; they will be`clamp`-ed to this range.
+    :param dual_range: Safeguarding range for dual variables; they will be ``clamp``-ed to this range. Defaults to ``(1e-5, 100)``.
     :type dual_range: Tuple[float, float]
-    :param penalty_range: Safeguarding range for penalty variables; they will be`clamp`-ed to this range.
+    :param penalty_range: Safeguarding range for penalty variables; they will be ``clamp``-ed to this range. Must be strictly positive, since the surrogate divides by the penalties. Defaults to ``(0.1, 1.0)``.
     :type penalty_range: Tuple[float, float]
     :param primal_update_process_length: Number of primal steps per dual/penalty update. `1` (default) is the original algorithm.
     :type primal_update_process_length: int
-    :param gamma_annealing: Whether to anneal `gamma` towards 1 over epochs. Requires `epoch_length`.
+    :param gamma_annealing: Whether to anneal `gamma` towards 1 over epochs, as :math:`\gamma_k = 1 - 1 / (\sqrt{k} + 1/(1 - \gamma))` at epoch :math:`k`. Requires `epoch_length`.
     :type gamma_annealing: bool
     :param penalty_annealing: Whether to anneal the penalty multiplier towards 1 over epochs. Requires `epoch_length`.
     :type penalty_annealing: bool
     :param epoch_length: `len(train_loader)`; required when either annealing option is enabled.
     :type epoch_length: int
-    :param rho: ALM penalty multiplier; only used when `penalty_update='alm'`, where it reduces this method to the Augmented Lagrangian.
+    :param rho: Penalty multiplier for ``penalty_update='alm'`` (ignored otherwise; defaults to 2.0 with a warning), which sets :math:`\mathbf{p}_{t+1} = \rho \pmb{\lambda}_{t+1}`. Together with ``pbf='augmented_lagrangian'``, the surrogate term is the HPR term of :class:`~.alm.ALM` with ``penalty = 1 / rho``, and the dual update is ALM's with ``lr = (1 - gamma) / rho``. The methods still differ in that PBM's surrogate uses the pre-update :math:`\pmb{\lambda}_t` (ALM: :math:`\pmb{\lambda}_{t+1}`), the first step uses ``init_penalties`` rather than :math:`\rho \pmb{\lambda}_0`, and the penalties are clamped to ``penalty_range``, which must be widened for :math:`\mathbf{p} = \rho \pmb{\lambda}` to hold.
     :type rho: float
+    :param device: Device for the dual and penalty variables. Defaults to that of ``init_duals`` if it is a tensor, else torch's default.
+    :type device: torch.device, optional
     :param process_group: Distributed process group for DDP. When set, constraint values are averaged across all workers via ``dist.all_reduce`` before each dual update, keeping dual variables consistent across replicas. Defaults to ``None`` (no synchronization).
     :type process_group: dist.ProcessGroup, optional
     :param name: Name of the first constraint group, used when passing constraints as a mapping. Defaults to `group0`.
@@ -507,5 +527,5 @@ PBM.__doc__ = r"""
         Constraint values may be passed to :meth:`forward` / :meth:`update` /
         :meth:`update_forward` as a flat tensor, as one tensor per constraint
         group, or as a mapping from group name to tensor. See
-        :meth:`~humancompatible.train.dual_optim.base.DualOptimizer._gather_constraints`.
+        :class:`~humancompatible.train.dual_optim.base.DualOptimizer`.
     """

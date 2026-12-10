@@ -124,13 +124,13 @@ class ALM(DualOptimizer):
         :type momentum: float
         :param dampening: Dampening for momentum. Equivalent to SGD dampening. Set to `0` to disable.
         :type dampening: float
-        :param init_duals: Initial values for the new dual variables. Defaults to the value set when creating the optimizer.
+        :param init_duals: Initial values for the new dual variables. Defaults to 0 (not inherited from the optimizer).
         :type init_duals: Tensor
         :param dual_range: After each dual update, the dual variables will be clamped to this range.
         :type dual_range: Tuple[float, float]
-        :param is_ineq: Whether to treat the constraints as equality or inequality. If`True`, dual variables will be relaxed on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
+        :param is_ineq: Whether to treat the constraints as equality or inequality. If ``True``, dual variables will be relaxed on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
         :type is_ineq: bool
-        :param restart: Whether to set the dual variables to zero immediately on strict satisfaction of corresponding constraints. Not recommended for stochastic constraints.
+        :param restart: Whether to set the dual variables to zero immediately on strict satisfaction of corresponding constraints. Only applies to inequality groups. Not recommended for stochastic constraints.
         :type restart: bool
         :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
         :type name: str
@@ -138,7 +138,9 @@ class ALM(DualOptimizer):
         :type device: torch.device, optional
 
         .. note::
-            Parameters here will default to values set when initializing the dual optimizer.
+            Parameters left unset default to the values given when creating the
+            optimizer, except ``init_duals``. ``penalty`` and ``augmentation`` are
+            optimizer-wide and shared by every group.
 
         """
         # Resolved here because _make_group / _base_group would otherwise fill
@@ -235,7 +237,7 @@ def _update_c_buffers(
     dampening: float,
     buffer: Tensor,
 ) -> None:
-    """Update the constraint buffer with momentum."""
+    """Update the momentum buffer of the dual ascent direction (c, or the HPR direction)."""
     buffer.mul_(momentum).add_(constraints, alpha=1 - dampening)
 
 
@@ -246,7 +248,7 @@ def _update_duals(
     restart: bool,
     raw_constraints: Tensor,
 ) -> None:
-    """Update duals using the buffered constraint gradients."""
+    """Step the duals along the (possibly momentum-averaged) ascent direction."""
     duals.add_(buffer, alpha=lr)
     if restart:
         # Use raw constraints (not the EMA buffer) to check satisfaction.
@@ -265,7 +267,7 @@ ALM.__doc__ = r"""
 
         \pmb{\lambda}_{t+1} & \leftarrow \pmb{\lambda}_t + \gamma \mathbf{c}_t(\theta_{t})
 
-    Setting ``penalty > 0`` augments the Lagrangian with the
+    where :math:`\gamma` is ``lr``. Setting ``penalty > 0`` augments the Lagrangian with the
     Hestenes--Powell--Rockafellar (HPR) expression, one per group,
 
     .. math::
@@ -283,10 +285,12 @@ ALM.__doc__ = r"""
     :math:`\partial \mathbf{c} / \partial \theta` is :math:`\max(0, \sigma)`, so a
     multiplier stops pulling on the primal step once :math:`\sigma \le 0`. Consequences:
 
-    * HPR is a **no-op for equality groups**, where
-      :math:`\frac{1}{2\rho}(\|\pmb{\mu} + \rho \mathbf{h}\|^2 - \|\pmb{\mu}\|^2)
-      = \pmb{\mu}^T \mathbf{h} + \frac{\rho}{2}\|\mathbf{h}\|^2` identically and the
-      dual update is unchanged.
+    * For **equality groups** (multipliers :math:`\pmb{\mu}`, constraints
+      :math:`\mathbf{h} = 0`) HPR coincides with the classical augmented Lagrangian,
+      since :math:`\frac{1}{2\rho}(\|\pmb{\mu} + \rho \mathbf{h}\|^2 - \|\pmb{\mu}\|^2)
+      = \pmb{\mu}^T \mathbf{h} + \frac{\rho}{2}\|\mathbf{h}\|^2` identically: the
+      quadratic penalty is still added, and the dual update is the plain
+      :math:`\pmb{\mu}_{t+1} = \pmb{\mu}_t + \gamma \mathbf{h}_t`.
     * At ``lr == penalty`` the dual update is
       :math:`\pmb{\lambda}_{t+1} = [\pmb{\lambda}_t + \rho \mathbf{c}_t]_+`.
       ``restart=True`` is less necessary under HPR, since an inactive multiplier
@@ -298,20 +302,22 @@ ALM.__doc__ = r"""
     :type lr: float
     :param init_duals: Initial values for the new dual variables. Defaults to 0 for all.
     :type init_duals: float | Tensor
-    :param penalty: Augmented Lagrangian penalty parameter. Defaults to `0.`(no augmentation term). A nonzero value auto-selects the`"hpr"`augmentation unless`augmentation`is set explicitly.
+    :param penalty: Augmented Lagrangian penalty parameter :math:`\rho`. Defaults to ``0.`` (plain Lagrangian, no augmentation term); any nonzero value gives the HPR augmentation.
     :type penalty: float
-    :param dual_range: Safeguarding range for dual variables; they will be `clamp`-ed to this range.
+    :param dual_range: Safeguarding range for dual variables; they will be `clamp`-ed to this range. Defaults to ``(-100, 100)``.
     :type dual_range: Tuple[float, float]
     :param momentum: Momentum/Smoothing factor for dual variables. Equivalent to SGD momentum. Set to `0` to disable.
     :type momentum: float
     :param dampening: Dampening for momentum. Equivalent to SGD dampening. Set to `0` to disable.
     :type dampening: float
-    :param is_ineq: Whether to treat the constraints as equality or inequality. If`True`, dual variables will be decreased on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
+    :param is_ineq: Whether to treat the constraints as equality or inequality. If ``True``, dual variables will be decreased on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
     :type is_ineq: bool
-    :param restart: Whether to set the dual variables to zero immediately on strict satisfaction of corresponding constraints. Not recommended for stochastic constraints.
+    :param restart: Whether to set the dual variables to zero immediately on strict satisfaction of corresponding constraints. Only applies to inequality groups. Not recommended for stochastic constraints.
     :type restart: bool
-    :param augmentation: `None` or `"hpr"`. Either way, `penalty > 0` gives the HPR augmentation above and `penalty == 0` the plain Lagrangian.
+    :param augmentation: `None` or `"hpr"`. Has no effect: either way, `penalty > 0` gives the HPR augmentation above and `penalty == 0` the plain Lagrangian.
     :type augmentation: str, optional
+    :param device: Device for the dual variables. Defaults to that of ``init_duals`` if it is a tensor, else torch's default.
+    :type device: torch.device, optional
     :param process_group: Distributed process group for DDP. When set, constraint values are averaged across all workers via ``dist.all_reduce`` before each dual update, keeping dual variables consistent across replicas. Defaults to ``None`` (no synchronization).
     :type process_group: dist.ProcessGroup, optional
     :param name: Name of the first constraint group, used when passing constraints as a mapping. Defaults to `group0`.
@@ -321,13 +327,15 @@ ALM.__doc__ = r"""
         Constraint values may be passed to :meth:`forward` / :meth:`update` /
         :meth:`update_forward` as a flat tensor, as one tensor per constraint
         group, or as a mapping from group name to tensor. See
-        :meth:`~humancompatible.train.dual_optim.base.DualOptimizer._gather_constraints`.
+        :class:`~humancompatible.train.dual_optim.base.DualOptimizer`.
 
     .. note::
-        The HPR term also exists in this module as
+        The HPR term also exists in this package as
         :func:`~humancompatible.train.dual_optim.barrier.augmented_lagrangian`, which
         :class:`~.pbm.PBM` reproduces with ``pbf="augmented_lagrangian"`` and
-        per-coordinate penalties :math:`p = \lambda / \rho`. That parametrisation is not
+        per-coordinate penalties :math:`p = \lambda / \rho`, i.e.
+        ``PBM(penalty_update="alm", rho=1/penalty)`` (the surrogate term only;
+        see PBM's ``rho`` for how the two methods still differ). That parametrisation is not
         reused here because it divides by :math:`\lambda` and so breaks at
         :math:`\lambda = 0`.
     """

@@ -114,29 +114,30 @@ class iALM(DualOptimizer):
 
         :param m: Size of group (number of dual variables to add)
         :type m: int
-        :param penalty: Dual variable update rate
-        :type penalty: float
         :param sigma: Multiplier for increasing `penalty`
         :type sigma: float
-        :param gamma: Dual update parameter
+        :param gamma: Numerator of the step-size cap :math:`\\gamma / \\|\\mathbf{c}\\|`.
         :type gamma: float
+        :param init_duals: Initial values for the new dual variables. Defaults to 0 (not inherited from the optimizer).
+        :type init_duals: Tensor
+        :param penalty: Initial penalty :math:`\\rho_0`: the coefficient of the quadratic penalty term and a cap on the dual step size. Multiplied by ``sigma`` after every dual update.
+        :type penalty: float
         :param momentum: Momentum for dual variable updates
         :type momentum: float
-        :param dampening: Dampening for momentum
+        :param dampening: Dampening for momentum. If unset while ``momentum`` is given, defaults to ``momentum`` (EMA).
         :type dampening: float
-        :param init_duals: Initial values for the new dual variables
-        :type init_duals: Tensor
         :param dual_range: After each dual update, the dual variables will be clamped to this range.
         :type dual_range: Tuple[float, float]
-        :param is_ineq: Whether to treat the constraints as equality or inequality. If`True`, dual variables will be relaxed on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
+        :param is_ineq: Whether to treat the constraints as equality or inequality. If ``True``, dual variables will be relaxed on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
         :type is_ineq: bool
-        :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
-        :type name: str
         :param device: Device for the new dual variables. Defaults to the device of the first group.
         :type device: torch.device, optional
+        :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
+        :type name: str
 
         .. note::
-            Parameters here will default to values set when initializing the dual optimizer.
+            Parameters left unset default to the values given when creating the
+            optimizer, except ``init_duals``.
         """
         d = self.defaults
         penalty = d["penalty"] if penalty is None else penalty
@@ -197,8 +198,8 @@ class iALM(DualOptimizer):
         _add_hpr_terms(lagrangian, snapshot, c, group["penalty"], group.get("is_ineq"))
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
-        # Advance after the dual step (which uses beta_k) and before the surrogate
-        # is built, so the surrogate pairs lambda_{k+1} with beta_{k+1}.
+        # Advance after the dual step (which uses rho_k) and before the surrogate
+        # is built, so the surrogate pairs lambda_{k+1} with rho_{k+1}.
         group["penalty"].mul_(group["sigma"])
 
 
@@ -215,8 +216,6 @@ def _update_duals(
 
 
 iALM.__doc__ = (
-    # \textbf{input}: \gamma \text{ (lr) }, \pmb{\lambda}_t \text{ (dual variables, created by method) }, \\
-    # \mathbf{c}(\theta) \text{ (constraints) }, f(\theta) \text{ (objective) }, \rho \text{ (penalty coefficient) } \\
     r"""
     A Dual Optimizer that works on the dual maximization tasks according to the Augmented Lagrangian rule, with adaptive stepsize based on https://doi.org/10.1007/s10589-023-00521-z, Algorithm 1. Creates and updates dual variables.
 
@@ -241,7 +240,7 @@ iALM.__doc__ = (
     (with :math:`\pmb{\lambda}_{t+1}, \rho_{t+1}`). The surrogate term becomes the HPR
     form :math:`\frac{1}{2\rho}(\|[\pmb{\lambda} + \rho \mathbf{c}]_+\|^2_2 - \|\pmb{\lambda}\|^2_2)`,
     and since the step size never exceeds :math:`\rho_t` the duals stay non-negative
-    without projection. With stochastic constraints :math:`\tilde{\mathbf{c}}` is a
+    without projection (absent momentum; they are clamped regardless). With stochastic constraints :math:`\tilde{\mathbf{c}}` is a
     nonlinear function of the estimate, which biases the duals upward (Jensen).
     Note that :math:`\rho` is simultaneously the quadratic coefficient and the dual
     step size, so unlike :class:`~.alm.ALM` this method cannot be reduced to a pure
@@ -251,20 +250,22 @@ iALM.__doc__ = (
     :type m: int
     :param sigma: Multiplier for increasing `penalty`.
     :type sigma: float
-    :param gamma: Dual update parameter.
+    :param gamma: Numerator of the step-size cap :math:`\gamma / \|\mathbf{c}_t\|`, the norm taken over the group's constraint vector.
     :type gamma: float
     :param init_duals: Initial values for the new dual variables. Defaults to 0 for all.
     :type init_duals: float | Tensor
-    :param penalty: Dual variable update rate; also the coefficient of the quadratic penalty term.
+    :param penalty: Initial penalty :math:`\rho_0`: the coefficient of the quadratic penalty term and a cap on the dual step size. Multiplied by ``sigma`` after every dual update.
     :type penalty: float
-    :param dual_range: Safeguarding range for dual variables; they will be`clamp`-ed to this range.
+    :param dual_range: Safeguarding range for dual variables; they will be ``clamp``-ed to this range. Defaults to ``(-100, 100)``.
     :type dual_range: Tuple[float, float]
-    :param momentum: Momentum/Smoothing factor for dual variables. Equivalent to SGD momentum. Set to `0` to disable.
+    :param momentum: Momentum/smoothing factor for dual variables, in :math:`[0, 1]`. With the default ``dampening`` this is an EMA of the dual ascent direction. Set to `0` to disable.
     :type momentum: float
     :param dampening: Dampening for momentum. Equivalent to SGD dampening. Set to `0` to disable. Defaults to `momentum` (EMA) when unset and momentum > 0.
     :type dampening: float
-    :param is_ineq: Whether to treat the constraints as equality or inequality. If`True`, dual variables will be decreased on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
+    :param is_ineq: Whether to treat the constraints as equality or inequality. If ``True``, dual variables will be decreased on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
     :type is_ineq: bool
+    :param device: Device for the dual variables. Defaults to that of ``init_duals`` if it is a tensor, else torch's default.
+    :type device: torch.device, optional
     :param process_group: Distributed process group for DDP. When set, constraint values are averaged across all workers via ``dist.all_reduce`` before each dual update, keeping dual variables consistent across replicas. Defaults to ``None`` (no synchronization).
     :type process_group: dist.ProcessGroup, optional
     :param name: Name of the first constraint group, used when passing constraints as a mapping. Defaults to `group0`.
@@ -274,6 +275,6 @@ iALM.__doc__ = (
         Constraint values may be passed to :meth:`forward` / :meth:`update` /
         :meth:`update_forward` as a flat tensor, as one tensor per constraint
         group, or as a mapping from group name to tensor. See
-        :meth:`~humancompatible.train.dual_optim.base.DualOptimizer._gather_constraints`.
+        :class:`~humancompatible.train.dual_optim.base.DualOptimizer`.
     """
 )

@@ -10,15 +10,16 @@ randomized-MLMC estimator removes that bias:
     Δ_N = d(S_{2^{N+1}}) - ½ [ d(S_even) + d(S_odd) ]
     d̃(x) = d(X_single) + Δ_N / p(N)
 
-where ``S_{2^{N+1}}`` is a fresh batch of 2^{N+1} samples and ``S_even`` /
-``S_odd`` are its index-parity halves (2^N samples each).
+where ``X_single`` is a fresh batch of m0 = ``base_batch`` samples,
+``S_{2^{N+1}}`` a fresh batch of m0·2^{N+1} samples and ``S_even`` / ``S_odd``
+its index-parity halves (m0·2^N samples each).
 
 Two details are essential for correctness:
 
 * **Level support.** ``numpy``'s ``geometric(α)`` is supported on {1, 2, ...}
   with pmf α(1-α)^{N-1}. We draw ``geometric(α) - 1`` so that N lives on
   {0, 1, ...} with pmf α(1-α)^N -- this both matches the divisor ``p(N)`` and
-  includes the level-0 increment (1 → 2 samples) that an off-by-one would drop.
+  includes the level-0 increment (m0 → 2·m0 samples) that an off-by-one would drop.
 * **Antithetic coupling.** The coarse solves use the even/odd halves of the
   *same* fine batch (not independent draws), so Var(Δ_N) decays geometrically
   and outpaces the 1/p(N) blow-up, giving the finite variance required by
@@ -46,13 +47,27 @@ def direction(
         constraint_fns: Callable[..., torch.Tensor] | Sequence[Callable[..., torch.Tensor]] | None = None
     ) -> tuple[np.ndarray, Dict]:
 
-    """Compute one unbiased step estimate d̃(x) (Eq. 23).
+    """Compute one search-direction estimate d̃(x).
+
+    With ``cfg.monte_carlo_sampling`` this is the unbiased MLMC estimate of
+    Eq. 23 (four subproblem solves on batches from ``sampler``, evaluated with
+    ``objective_fn`` / ``constraint_fns``); passing ``objective`` /
+    ``constraints`` tensors then raises ``ValueError``. Otherwise it is a
+    single, biased SAA solve: on ``objective`` / ``constraints`` if both
+    tensors are given, else on one batch of ``cfg.base_batch`` samples
+    evaluated with ``objective_fn`` / ``constraint_fns``.
 
     Returns ``(d_tilde, info)`` where ``d_tilde`` is an (n,) ndarray and
-    ``info`` holds per-step diagnostics.
+    ``info`` holds per-step diagnostics (see :meth:`.GhostSQP.step`).
     """
 
     use_tensors = (objective is not None) and (constraints is not None)
+    if use_tensors and cfg.monte_carlo_sampling:
+        # each MLMC solve needs its own batch; precomputed tensors would be reused for all four
+        raise ValueError(
+            "MLMC (monte_carlo_sampling=True) draws its own batches; pass "
+            "objective_fn/constraint_fns/sampler instead of loss/constraint tensors."
+        )
 
     # define a solve function - solves the QP
     def solve(batch = None):

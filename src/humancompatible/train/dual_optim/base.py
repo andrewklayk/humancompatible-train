@@ -7,10 +7,16 @@ Every algorithm in this module solves the same problem template
     \\min_{\\theta} \\; \\mathbb{E}[f(\\theta, \\xi)]
     \\quad \\text{s.t.} \\quad \\mathbb{E}[c(\\theta, \\zeta)] \\le 0,
 
-by forming a scalar surrogate whose gradient with respect to :math:`\\theta` costs
+(or :math:`= 0`, for constraint groups registered with ``is_ineq=False``) by forming a scalar surrogate whose gradient with respect to :math:`\\theta` costs
 a single backward pass, and driving dual variables (multipliers, and for some
 methods penalties) from constraint *values* alone. What distinguishes the methods
 is essentially one component: the map that updates those dual variables.
+
+In the subclasses' docstrings, :math:`f_t(\\theta_t)` and
+:math:`\\mathbf{c}_t(\\theta_t)` are the minibatch estimates of the objective and
+the constraint vector at step :math:`t`, evaluated at the primal iterate
+:math:`\\theta_t`; :math:`\\pmb{\\lambda}_t` are the dual variables and
+:math:`\\mathcal{L}_t` the surrogate.
 
 :class:`DualOptimizer` factors out everything else -- constraint-group
 bookkeeping, input validation, dual clamping, the three public entry points
@@ -37,8 +43,8 @@ Optional:
     What :meth:`_add_constraint_contributions` is entitled to use. Defaults to the live
     dual tensor, i.e. the surrogate sees the *post*-update multipliers, which is
     what the augmented-Lagrangian recursions prescribe. :class:`~.pbm.PBM`
-    overrides it to take a pre-update copy instead, so that the surrogate and the
-    dual update do not share a random constraint estimate.
+    overrides it to take a pre-update copy instead, so that the multipliers in the
+    surrogate do not depend on the constraint estimate they multiply.
 ``_should_update(group)``
     Whether this step performs a dual update at all. Lets a method take several
     primal steps per dual step.
@@ -46,8 +52,10 @@ Optional:
     Side effects that must happen after the duals are updated *and clamped* --
     penalty updates, or a buffer whose recursion needs the previous value.
 ``_end_of_step()``
-    Bookkeeping that must run once per step, after all groups, and only on steps
-    that updated -- geometric penalty schedules, epoch counters.
+    Bookkeeping that must run once per call to :meth:`update` /
+    :meth:`update_forward`, after all groups -- including calls on which
+    ``_should_update`` skipped the dual update (e.g. PBM's step and epoch
+    counters). Not run by :meth:`forward`.
 
 The ordering inside :meth:`_walk` is deliberate and load-bearing: a buffer whose
 recursion needs the *previous* constraint estimate belongs in ``_post_update``
@@ -80,9 +88,19 @@ class DualOptimizer(Optimizer, abc.ABC):
     A "constraint group" is a :class:`torch.optim.Optimizer` param group whose
     ``params`` entry holds this group's dual tensor (and, for penalty-barrier
     methods, its penalty tensor), with the group's hyperparameters as sibling
-    keys. Groups are matched to their constraints by position in the constraint
-    vector, in registration order; see :meth:`_gather_constraints` for the
-    accepted input forms.
+    keys.
+
+    Constraint values may be passed to :meth:`forward`, :meth:`update` and
+    :meth:`update_forward` in three forms:
+
+    * a **flat tensor** with ``m`` entries (any shape; it is flattened), matched
+      to groups by position in registration order;
+    * a **sequence** with one tensor per group, which also catches per-group size
+      mistakes;
+    * a **mapping** from group name to tensor, which makes the order irrelevant.
+
+    The autograd graph is kept in all three. :meth:`step` is an alias of
+    :meth:`update`.
 
     :param param_groups: List of group dictionaries, each with a ``params`` key.
     :param defaults: Scalar hyperparameters inherited by groups added later.
@@ -350,11 +368,12 @@ class DualOptimizer(Optimizer, abc.ABC):
 
         .. warning::
             Call ``.backward()`` on the returned surrogate **before**
-            :meth:`update`. The linear term is built from the live dual tensor,
-            which autograd keeps for its backward pass, and :meth:`update`
-            modifies that tensor in place -- so ``forward`` → ``update`` →
-            ``backward`` raises ``RuntimeError: one of the variables needed for
-            gradient computation has been modified by an inplace operation``.
+            :meth:`update`. Where the surrogate is built from the live dual (or
+            penalty) tensor, e.g. the plain Lagrangian or equality groups,
+            autograd keeps that tensor for its backward pass and :meth:`update`
+            modifies it in place -- so ``forward`` → ``update`` → ``backward``
+            raises ``RuntimeError: one of the variables needed for gradient
+            computation has been modified by an inplace operation``.
             :meth:`update_forward` is not subject to this, and is the recommended
             entry point. Where the primal optimizer's ``step()`` goes relative to
             :meth:`update` makes no difference: the constraint tensor already
@@ -378,20 +397,16 @@ class DualOptimizer(Optimizer, abc.ABC):
     def update_forward(self, loss: Tensor, constraints) -> Tensor:
         """Update the dual variables and build the surrogate in one pass.
 
-        Marginally cheaper than :meth:`forward` followed by :meth:`update`, free
-        of that pairing's ordering constraint, and the recommended entry point for
-        the training loop::
+        Typical use::
 
             optimizer.zero_grad()
             dual.update_forward(loss, constraints).backward()
             optimizer.step()
 
-        The surrogate is formed with the **post**-update multipliers, which is what
-        the augmented-Lagrangian recursions prescribe
+        The surrogate is formed with the **post**-update multipliers:
         (:math:`\\mathcal{L}_{t+1} = f_t + \\pmb{\\lambda}_{t+1}^T \\mathbf{c}_t`).
-        :class:`~.pbm.PBM` is the exception and deliberately so: it overrides
-        ``_snapshot`` to take a pre-update copy, so that the surrogate and the dual
-        update do not share a random constraint estimate.
+        :class:`~.pbm.PBM` is the exception: it overrides
+        ``_snapshot`` to take a pre-update copy.
 
         :param loss: Objective value.
         :param constraints: Constraint values, in any of the accepted forms.
@@ -411,7 +426,8 @@ class DualOptimizer(Optimizer, abc.ABC):
     @property
     def duals(self) -> Tensor:
         """
-        :return: Dual variables, concatenated across groups.
+        :return: Dual variables, concatenated across groups (a new tensor, not a
+            view; use :attr:`duals_by_group` for the live tensors).
         :rtype: Tensor
         """
         return torch.cat([group["params"][0] for group in self.param_groups])
@@ -433,7 +449,8 @@ class DualOptimizer(Optimizer, abc.ABC):
         """Restore whatever :meth:`_extra_state` saved."""
 
     def state_dict(self) -> dict[str, Any]:
-        """"""
+        """A deep copy of the param groups, holding the dual (and penalty) tensors
+        themselves, plus any optimizer-level state such as counters."""
         state_dict = super().state_dict()
         state_dict["state"].update(self._extra_state())
         # Store the dual tensors themselves rather than the param IDs
@@ -443,7 +460,8 @@ class DualOptimizer(Optimizer, abc.ABC):
         return copy.deepcopy(state_dict)
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
-        """"""
+        """Restore from :meth:`state_dict`. The dual tensors are replaced by new
+        objects, so handles taken earlier from :attr:`duals_by_group` go stale."""
         # Copy so training does not mutate the caller's checkpoint (reloadable twice).
         state_dict = copy.deepcopy(state_dict)
         self._load_extra_state(state_dict["state"])
@@ -475,4 +493,5 @@ class DualOptimizer(Optimizer, abc.ABC):
         """Side effects to run after the duals are updated and clamped."""
 
     def _end_of_step(self) -> None:
-        """Once-per-step bookkeeping, after all groups, on updating steps only."""
+        """Once-per-call bookkeeping in update / update_forward, after all groups,
+        whether or not any group's duals were updated."""
