@@ -2,12 +2,12 @@ import unittest
 
 import torch
 
-from humancompatible.train.fairness import demographic_parity, equalized_odds, loss_parity
+from humancompatible.train.fairness import demographic_parity, equal_opportunity, fpr_parity, loss_parity
 
 # 3 groups; group 2 is absent from the batch.
-# smooth positive rate = (0.9 + 0.7)/2 = 0.8, (0.2+0.4)/2 = 0.3, undefined; overall = 0.55
-# smooth TPR = 0.9/1, 0.2/1, undefined; overall = 0.55
-# smooth FPR = 0.7, 0.4, overall = 0.55
+# positive rate = (0.9 + 0.7)/2 = 0.8, (0.2+0.4)/2 = 0.3, undefined; overall = 0.55
+# TPR = 0.9/1, 0.2/1, undefined; overall = 0.55
+# FPR = 0.7, 0.4, overall = 0.55
 SENS = torch.tensor([[1., 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0]])
 PRED = torch.tensor([0.9, 0.7, 0.2, 0.4], requires_grad=True)
 LABEL = torch.tensor([1., 0, 1, 0])
@@ -37,17 +37,46 @@ class TestRateConstraints(unittest.TestCase):
         with self.assertRaises(ValueError):
             demographic_parity(PRED, SENS, ratio=True)
 
-    def test_equalized_odds(self):
-        c = equalized_odds(PRED, SENS, LABEL)
-        self.assertEqual(c.numel(), 2 * 3 * 2)
-        # TPR 0.9 vs 0.2, FPR 0.7 vs 0.4
-        torch.testing.assert_close(c[0], torch.tensor(0.7))
-        torch.testing.assert_close(c[6], torch.tensor(0.3))
+    def test_equal_opportinuty_pairwise(self):
+        c = equal_opportunity(PRED, SENS, LABEL)
+        self.assertEqual(c.numel(), 2 * 3)
+        # TPR 0.9 vs 0.2; overall 0.55
+        torch.testing.assert_close(
+            c,
+            torch.tensor([0.7, 0, -0.7, 0, 0, 0])
+        )
+
+    def test_equal_opportinuty_overall(self):
+        c = equal_opportunity(PRED, SENS, LABEL, mode="overall")
+        self.assertEqual(c.numel(), 3)
+        # TPR 0.9 vs 0.2; overall 0.55
+        torch.testing.assert_close(
+            c,
+            torch.tensor([-0.35, 0.35, 0])
+        )
+
+    def test_fpr_parity_pairwise(self):
+        c = fpr_parity(PRED, SENS, LABEL)
+        self.assertEqual(c.numel(), 2 * 3)
+        # FPR 0.7 vs 0.4; overall 0.55
+        torch.testing.assert_close(
+            c,
+            torch.tensor([0.3, 0, -0.3, 0, 0, 0])
+        )
+
+    def test_fpr_parity_overall(self):
+        c = fpr_parity(PRED, SENS, LABEL, mode="overall")
+        self.assertEqual(c.numel(), 3)
+        # FPR 0.7 vs 0.4; overall 0.55
+        torch.testing.assert_close(
+            c,
+            torch.tensor([-0.15, 0.15, 0])
+        )
 
     def test_ratio_zero_reference_has_finite_grad(self):
         # No positive labels: the TPR reference is 0, so the ratio gaps must be 0 with a finite gradient.
         pred = PRED.detach().clone().requires_grad_()
-        c = equalized_odds(pred, SENS, torch.zeros(4), mode="overall", ratio=True)
+        c = equal_opportunity(pred, SENS, torch.zeros(4), mode="overall", ratio=True)
         torch.testing.assert_close(c[:3], torch.zeros(3))
         c.sum().backward()
         self.assertTrue(pred.grad.isfinite().all())

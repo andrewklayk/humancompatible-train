@@ -33,7 +33,7 @@ bound is subtracted.
 import torch
 from torch import Tensor
 
-__all__ = ["demographic_parity", "equalized_odds", "loss_parity"]
+__all__ = ["demographic_parity", "equal_opportunity", "loss_parity"]
 
 
 def _group_means(x: Tensor, w: Tensor, sens: Tensor) -> tuple[Tensor, Tensor, Tensor]:
@@ -109,7 +109,7 @@ def demographic_parity(
     return _gaps(stat, present, bound, mode, absolute, ref, ratio)
 
 
-def equalized_odds(
+def equal_opportunity(
     pred: Tensor,
     sens: Tensor,
     label: Tensor,
@@ -118,7 +118,7 @@ def equalized_odds(
     absolute: bool = False,
     ratio: bool = False,
 ) -> Tensor:
-    """Equalized-odds gaps in the true-positive rate and the false-positive rate of each group :math:`g`.
+    """Gaps in true-positive rate of each group :math:`g`.
 
     Both rates :math:`r_g` are compared in the same way; see ``mode``.
 
@@ -133,17 +133,46 @@ def equalized_odds(
         (pairwise), or the two-sided :math:`|r - r_g|` (overall).
     :param ratio: Overall mode only: return the relative gap :math:`1 - r_g / r` instead
         (:math:`|1 - r_g / r|` with ``absolute``).
-    :return: TPR gaps, then FPR gaps: ``2k(k-1)`` values (pairwise), ``k(k-1)`` (pairwise,
-        ``absolute``), or ``2k`` (overall). Gaps involving a group with no samples of the
+    :return: TPR gaps: ``k(k-1)`` values (pairwise), ``k(k-1) / 2`` (pairwise,
+        ``absolute``), or ``k`` (overall). Gaps involving a group with no samples of the
         relevant label in the batch are 0.
     """
     pred, label = pred.reshape(-1), label.reshape(-1).to(pred.dtype)
-    gaps = []
-    for w in (label, 1 - label):  # TPR, FPR
-        stat, ref, present = _group_means(pred, w, sens)
-        gaps.append(_gaps(stat, present, bound, mode, absolute, ref, ratio))
-    return torch.cat(gaps)
+    stat, ref, present = _group_means(pred, label, sens)
+    return _gaps(stat, present, bound, mode, absolute, ref, ratio)
 
+
+def fpr_parity(
+    pred: Tensor,
+    sens: Tensor,
+    label: Tensor,
+    bound: float = 0,
+    mode: str = "pairwise",
+    absolute: bool = False,
+    ratio: bool = False,
+) -> Tensor:
+    """Gaps in false-positive rate of each group :math:`g`.
+
+    Both rates :math:`r_g` are compared in the same way; see ``mode``.
+
+    :param pred: Predicted probabilities of the positive class, shape ``(n,)`` or ``(n, 1)``.
+    :param sens: One-hot group membership, shape ``(n, k)``.
+    :param label: Binary targets, shape ``(n,)`` or ``(n, 1)``.
+    :param mode: ``"pairwise"``: :math:`r_i - r_j` for every ordered pair of groups
+        :math:`i != j` (both signs, so bounding all by :math:`\\epsilon` bounds the absolute gap).
+        ``"overall"``: :math:`r - r_g` for every group :math:`g`, where :math:`r` is the
+        rate over the whole batch; penalizes only groups below it.
+    :param absolute: Return :math:`|r_i - r_j|` over unordered pairs :math:`i < j`
+        (pairwise), or the two-sided :math:`|r - r_g|` (overall).
+    :param ratio: Overall mode only: return the relative gap :math:`1 - r_g / r` instead
+        (:math:`|1 - r_g / r|` with ``absolute``).
+    :return: TPR gaps: ``k(k-1)`` values (pairwise), ``k(k-1) / 2`` (pairwise,
+        ``absolute``), or ``k`` (overall). Gaps involving a group with no samples of the
+        relevant label in the batch are 0.
+    """
+    pred, label = pred.reshape(-1), label.reshape(-1).to(pred.dtype)
+    stat, ref, present = _group_means(pred, 1 - label, sens)
+    return _gaps(stat, present, bound, mode, absolute, ref, ratio)
 
 def loss_parity(
     loss: Tensor, sens: Tensor, bound: float = 0, mode: str = "pairwise", absolute: bool = False, ratio: bool = False
