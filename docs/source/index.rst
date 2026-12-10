@@ -170,7 +170,7 @@ Start from a tutorial in the docs, or open one of the notebooks in the repositor
       :link: tutorials/learn_PDE
       :link-type: doc
 
-      Solve an anisotropic Poisson equation with boundary conditions as constraints.
+      Solve a variable-coefficient Poisson equation with boundary conditions as constraints.
 
       .. card-footer::
 
