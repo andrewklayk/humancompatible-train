@@ -55,7 +55,7 @@ a standard PyTorch optimizer.
 | Stochastic ghost-penalty SQP | `GhostSQP` | [arXiv:2307.02943](https://arxiv.org/abs/2307.02943) |
 
 The package also includes pre-implemented fairness constraints (demographic parity,
-equalized odds, loss parity) and group-aware batch samplers. To add your own method,
+equal opportunity, false-positive-rate parity, loss parity) and group-aware batch samplers. To add your own method,
 [subclass `DualOptimizer`](https://humancompatible-train.readthedocs.io/en/latest/tutorials/custom_algorithms.html).
 
 ## Examples

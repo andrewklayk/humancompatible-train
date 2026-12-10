@@ -7,7 +7,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from torch.nn.functional import binary_cross_entropy as bce
 import numpy as np
 # fairness
-from humancompatible.train.fairness.constraints import demographic_parity, equal_opportunity
+from humancompatible.train.fairness.constraints import demographic_parity
 from humancompatible.train.fairness.utils import BalancedBatchSampler, ProportionalBatchSampler
 # experiment
 from model import FairnessClassifier
