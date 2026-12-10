@@ -74,6 +74,60 @@ nb_execution_show_tb = False
 nb_execution_mode = os.environ.get("NB_EXECUTION_MODE", "cache")
 nb_execution_timeout = 180
 
+# -- Tutorial data -----------------------------------------------------------
+# The fairness tutorials load ACS census data with folktables, which downloads it from
+# census.gov into data/ next to the notebook on first use. That download sometimes fails,
+# and folktables then carries on with a missing or truncated file. So the data is
+# downloaded here, once per build, with retries and an integrity check; the notebooks
+# then find a complete copy.
+
+ACS_URL = "https://www2.census.gov/programs-surveys/acs"
+ACS_FILES = {
+    # file in tutorials/data/2018/1-Year/: (URL, member to extract from the zip, or None)
+    "psam_p12.csv": (f"{ACS_URL}/data/pums/2018/1-Year/csv_pfl.zip", "psam_p12.csv"),
+    "definition.csv": (f"{ACS_URL}/tech_docs/pums/data_dict/PUMS_Data_Dictionary_2018.csv", None),
+}
+
+
+def _download_acs_data(attempts=4):
+    import io
+    import time
+    import zipfile
+    from pathlib import Path
+
+    import requests
+
+    datadir = Path(__file__).parent / "tutorials" / "data" / "2018" / "1-Year"
+    datadir.mkdir(parents=True, exist_ok=True)
+
+    for name, (url, member) in ACS_FILES.items():
+        target = datadir / name
+        if target.is_file():
+            continue
+        for attempt in range(1, attempts + 1):
+            try:
+                response = requests.get(url, timeout=600)
+                response.raise_for_status()
+                if member is None:
+                    content = response.content
+                else:
+                    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                        content = archive.read(member)  # verifies the CRC
+                # Write to a temporary name first, so a failure never leaves a partial file.
+                partial = target.with_suffix(".part")
+                partial.write_bytes(content)
+                partial.replace(target)
+                print(f"Downloaded tutorial data {name}")
+                break
+            except Exception as error:
+                print(f"Downloading tutorial data {name} failed (attempt {attempt}/{attempts}): {error}")
+                if attempt < attempts:
+                    time.sleep(15 * attempt)
+
+
+if nb_execution_mode != "off":
+    _download_acs_data()
+
 # -- HTML output -------------------------------------------------------------
 
 html_theme = "pydata_sphinx_theme"
