@@ -10,7 +10,8 @@ Guides to the theory and the main APIs, and complete examples you can run.
       :link: copt_overview
       :link-type: doc
 
-      Problem formulation, the Lagrangian, and why primal-dual updates fit deep learning.
+      The constrained problem, its stochastic estimates, primal-dual updates, and how the
+      package implements them.
 
    .. grid-item-card:: :octicon:`rocket;1.5em` Basic usage: fairness
       :link: basic_usage

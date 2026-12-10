@@ -2,7 +2,7 @@ Constrained Optimization Overview
 =================================
 
 This page introduces the problems that ``humancompatible.train`` solves and the methods it
-uses to solve them. The notation follows the paper that describes the package.
+uses to solve them.
 
 Problem
 -------

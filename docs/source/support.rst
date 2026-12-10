@@ -51,8 +51,3 @@ Additional Resources
 - Project Homepage: https://github.com/humancompatible/train
 - Documentation: https://humancompatible-train.readthedocs.io
 - Issue Tracker: https://github.com/humancompatible/train/issues
-
-.. toctree::
-   :hidden:
-
-   troubleshooting

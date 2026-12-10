@@ -4,16 +4,17 @@ Getting Started
 Quick Start
 -----------
 
-After installing humancompatible-train, you can import it in your Python code:
+After installing humancompatible-train, import the dual optimizer you want to use:
 
 .. code-block:: python
 
-   from humancompatible.train.dual_optim import *
+   from humancompatible.train.dual_optim import ALM
 
 Basic Example
---------------
+-------------
 
-This is an abstract code sample; you can find runnable examples in the :doc:`tutorials/basic_usage` section.
+This is an abstract code sample; :doc:`tutorials/basic_usage` is a complete, runnable
+example with an inequality constraint.
 
 .. code-block:: python
 
@@ -30,7 +31,7 @@ This is an abstract code sample; you can find runnable examples in the :doc:`tut
         outputs = model(inputs)
         loss = criterion(outputs, labels)
         # evaluate tensor of constraints
-        constraints = evaluate_constraints(inputs, labels, ...) 
+        constraints = evaluate_constraints(inputs, labels, ...)
         # evaluate lagrangian and update dual variables
         lagrangian = dual_optimizer.update_forward(loss, constraints)
         # backward pass and step
@@ -38,12 +39,10 @@ This is an abstract code sample; you can find runnable examples in the :doc:`tut
         optimizer.step()
         optimizer.zero_grad()
 
-.. note::
-
-   For a complete, runnable example with an inequality constraint, see the :doc:`tutorials/basic_usage` tutorial.
-
 Next Steps
 ----------
 
-- Read the :doc:`Basic Usage <tutorials/basic_usage>` guide for a complete example
-- If you encounter issues, visit the :doc:`Troubleshooting <troubleshooting>` page
+- :doc:`tutorials/copt_overview` explains the constrained problem and the methods.
+- :doc:`tutorials/basic_usage` trains a classifier under a fairness constraint.
+- :doc:`tutorials/ghost_sqp_fairness` solves the same problem with the SQP method ``GhostSQP``.
+- If you encounter issues, see :doc:`support`.

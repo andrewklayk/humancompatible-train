@@ -48,21 +48,21 @@ a standard PyTorch optimizer.
 
 | Method | Class | Paper |
 |---|---|---|
-| Smoothed augmented Lagrangian | `ALM` | [arXiv:2504.07607](https://arxiv.org/abs/2504.07607) |
-| Inexact augmented Lagrangian | `iALM` | [Comput. Optim. Appl. (2024)](https://doi.org/10.1007/s10589-023-00521-z) |
+| Augmented Lagrangian method | `ALM` | [arXiv:2504.07607](https://arxiv.org/abs/2504.07607) |
+| Stochastic inexact augmented Lagrangian (Stoc-iALM) | `iALM` | [arXiv:2212.09513](https://arxiv.org/abs/2212.09513) |
 | Stochastic penalty-barrier method (SPBM) | `PBM` | [arXiv:2605.18618](https://arxiv.org/abs/2605.18618) |
 | PI-controlled multipliers | `nuPI` | [arXiv:2406.04558](https://arxiv.org/abs/2406.04558) |
 | Stochastic ghost-penalty SQP | `GhostSQP` | [arXiv:2307.02943](https://arxiv.org/abs/2307.02943) |
 
 The package also includes pre-implemented fairness constraints (demographic parity,
-equal opportunity, false-positive-rate parity, loss parity) and group-aware batch samplers. To add your own method,
-[subclass `DualOptimizer`](https://humancompatible-train.readthedocs.io/en/latest/tutorials/custom_algorithms.html).
+equal opportunity, false-positive-rate parity, loss parity) and group-aware batch samplers.
+To add your own method, [subclass `DualOptimizer`](https://humancompatible-train.readthedocs.io/en/latest/tutorials/custom_algorithms.html).
 
 ## Examples
 
-Runnable notebooks, including fairness constraints, physics-informed networks and DAG
-learning, are in [`examples/`](https://github.com/humancompatible/train/tree/main/examples).
-They need a few extra packages:
+The [tutorials](https://humancompatible-train.readthedocs.io/en/latest/tutorials/index.html)
+include runnable notebooks on fairness constraints, physics-informed networks and DAG learning.
+To run them locally, install the extra packages they use:
 
 ```bash
 pip install "humancompatible-train[examples]"
