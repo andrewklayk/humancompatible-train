@@ -8,8 +8,9 @@ one of two ways (``mode``):
 - ``"overall"``: :math:`s - s_g` for every group :math:`g`, i.e. :math:`k` values, where
   :math:`s` is the statistic over the whole batch (groups ignored).
   ``ratio=True`` gives the relative gap :math:`1 - s_g / s` instead.
-  One-sided: only groups *below* the batch value are penalized (:func:`loss_parity`:
-  *above*, since lower loss is better), unless ``absolute=True``.
+  One-sided: only groups *below* the batch value are penalized (:func:`fpr_parity` and
+  :func:`loss_parity`: *above*, since a lower false-positive rate or loss is better),
+  unless ``absolute=True``.
 
 Pairwise gaps come with both signs, so bounding all of them by :math:`\\epsilon` is the
 same as bounding :math:`|s_i - s_j|`, but each constraint is smooth. Pass
@@ -33,7 +34,7 @@ bound is subtracted.
 import torch
 from torch import Tensor
 
-__all__ = ["demographic_parity", "equal_opportunity", "loss_parity"]
+__all__ = ["demographic_parity", "equal_opportunity", "fpr_parity", "loss_parity"]
 
 
 def _group_means(x: Tensor, w: Tensor, sens: Tensor) -> tuple[Tensor, Tensor, Tensor]:
@@ -50,11 +51,20 @@ def _group_means(x: Tensor, w: Tensor, sens: Tensor) -> tuple[Tensor, Tensor, Te
 
 
 def _gaps(
-    stat: Tensor, present: Tensor, bound: float, mode: str, absolute: bool, ref: Tensor, ratio: bool
+    stat: Tensor,
+    present: Tensor,
+    bound: float,
+    mode: str,
+    absolute: bool,
+    ref: Tensor,
+    ratio: bool,
+    lower_is_better: bool = False,
 ) -> Tensor:
     """Gaps of ``stat`` in the given ``mode`` (see module docstring), zeroed where a group is absent.
 
-    ``ref`` is the batch-wide statistic, used in ``"overall"`` mode.
+    ``ref`` is the batch-wide statistic, used in ``"overall"`` mode. With
+    ``lower_is_better``, the one-sided overall gap is reversed (:math:`s_g - s`), so that
+    groups *above* the batch value are penalized.
     """
     if mode == "overall":
         if ratio:
@@ -64,6 +74,9 @@ def _gaps(
             ok = present
             diff = ref - stat
         diff = torch.where(ok, diff, torch.zeros_like(diff))
+        if lower_is_better:
+            # reverse before the bound is subtracted, so the bound still loosens the constraint
+            diff = -diff
         if absolute:
             diff = diff.abs()
         return diff - torch.where(ok, bound, 0.0)
@@ -120,8 +133,6 @@ def equal_opportunity(
 ) -> Tensor:
     """Gaps in true-positive rate of each group :math:`g`.
 
-    Both rates :math:`r_g` are compared in the same way; see ``mode``.
-
     :param pred: Predicted probabilities of the positive class, shape ``(n,)`` or ``(n, 1)``.
     :param sens: One-hot group membership, shape ``(n, k)``.
     :param label: Binary targets, shape ``(n,)`` or ``(n, 1)``.
@@ -153,26 +164,26 @@ def fpr_parity(
 ) -> Tensor:
     """Gaps in false-positive rate of each group :math:`g`.
 
-    Both rates :math:`r_g` are compared in the same way; see ``mode``.
-
     :param pred: Predicted probabilities of the positive class, shape ``(n,)`` or ``(n, 1)``.
     :param sens: One-hot group membership, shape ``(n, k)``.
     :param label: Binary targets, shape ``(n,)`` or ``(n, 1)``.
     :param mode: ``"pairwise"``: :math:`r_i - r_j` for every ordered pair of groups
         :math:`i != j` (both signs, so bounding all by :math:`\\epsilon` bounds the absolute gap).
-        ``"overall"``: :math:`r - r_g` for every group :math:`g`, where :math:`r` is the
-        rate over the whole batch; penalizes only groups below it.
+        ``"overall"``: :math:`r_g - r` for every group :math:`g`, where :math:`r` is the
+        rate over the whole batch; penalizes only groups above it. False positives are
+        treated as the harm: no group's FPR may exceed the batch FPR by more than ``bound``.
+        Use ``absolute=True`` to also bound groups below it.
     :param absolute: Return :math:`|r_i - r_j|` over unordered pairs :math:`i < j`
-        (pairwise), or the two-sided :math:`|r - r_g|` (overall).
-    :param ratio: Overall mode only: return the relative gap :math:`1 - r_g / r` instead
-        (:math:`|1 - r_g / r|` with ``absolute``).
-    :return: TPR gaps: ``k(k-1)`` values (pairwise), ``k(k-1) / 2`` (pairwise,
+        (pairwise), or the two-sided :math:`|r_g - r|` (overall).
+    :param ratio: Overall mode only: return the relative gap :math:`r_g / r - 1` instead
+        (:math:`|r_g / r - 1|` with ``absolute``).
+    :return: FPR gaps: ``k(k-1)`` values (pairwise), ``k(k-1) / 2`` (pairwise,
         ``absolute``), or ``k`` (overall). Gaps involving a group with no samples of the
         relevant label in the batch are 0.
     """
     pred, label = pred.reshape(-1), label.reshape(-1).to(pred.dtype)
     stat, ref, present = _group_means(pred, 1 - label, sens)
-    return _gaps(stat, present, bound, mode, absolute, ref, ratio)
+    return _gaps(stat, present, bound, mode, absolute, ref, ratio, lower_is_better=True)
 
 def loss_parity(
     loss: Tensor, sens: Tensor, bound: float = 0, mode: str = "pairwise", absolute: bool = False, ratio: bool = False
@@ -194,5 +205,4 @@ def loss_parity(
     """
     loss = loss.reshape(-1)
     stat, ref, present = _group_means(loss, torch.ones_like(loss), sens)
-    gaps = _gaps(stat, present, bound, mode, absolute, ref, ratio)
-    return -gaps if mode == "overall" and not absolute else gaps
+    return _gaps(stat, present, bound, mode, absolute, ref, ratio, lower_is_better=True)

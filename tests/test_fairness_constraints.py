@@ -67,11 +67,13 @@ class TestRateConstraints(unittest.TestCase):
     def test_fpr_parity_overall(self):
         c = fpr_parity(PRED, SENS, LABEL, mode="overall")
         self.assertEqual(c.numel(), 3)
-        # FPR 0.7 vs 0.4; overall 0.55
+        # FPR 0.7 vs 0.4; overall 0.55. A lower FPR is better, so r_g - r: group 0 is penalized.
         torch.testing.assert_close(
             c,
-            torch.tensor([-0.15, 0.15, 0])
+            torch.tensor([0.15, -0.15, 0])
         )
+        c = fpr_parity(PRED, SENS, LABEL, mode="overall", ratio=True)
+        torch.testing.assert_close(c, torch.tensor([0.15, -0.15, 0]) / 0.55)
 
     def test_ratio_zero_reference_has_finite_grad(self):
         # No positive labels: the TPR reference is 0, so the ratio gaps must be 0 with a finite gradient.
@@ -90,6 +92,19 @@ class TestRateConstraints(unittest.TestCase):
         # With a non-zero bound, the function should subtract it from groups that are present but leave absent groups at 0
         c = demographic_parity(PRED, SENS, bound=0.1, mode="overall")
         torch.testing.assert_close(c, torch.tensor([-0.35, 0.15, 0]))
+
+    def test_bound_subtracted_when_lower_is_better(self):
+        # fpr_parity and loss_parity reverse the overall gap; the bound must still be subtracted, not added
+        c = fpr_parity(PRED, SENS, LABEL, bound=0.1, mode="overall")
+        torch.testing.assert_close(c, torch.tensor([0.05, -0.25, 0]))
+        c = fpr_parity(PRED, SENS, LABEL, bound=0.1, mode="overall", ratio=True)
+        torch.testing.assert_close(c, torch.tensor([0.15, -0.15, 0]) / 0.55 - torch.tensor([0.1, 0.1, 0]))
+        # group mean losses 1, 3, absent; batch mean 2
+        loss = torch.tensor([0., 2, 4, 2])
+        c = loss_parity(loss, SENS, bound=0.5, mode="overall")
+        torch.testing.assert_close(c, torch.tensor([-1.5, 0.5, 0]))
+        c = loss_parity(loss, SENS, bound=0.5, mode="overall", ratio=True)
+        torch.testing.assert_close(c, torch.tensor([-1.0, 0.0, 0]))
 
 class TestLossGap(unittest.TestCase):
     def test_loss_gap(self):

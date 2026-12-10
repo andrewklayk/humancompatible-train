@@ -93,9 +93,9 @@ The library keeps the PyTorch workflow you already have and handles the multipli
 
    .. grid-item-card:: :octicon:`law;1.5em` Pre-implemented fairness constraints
 
-      ``demographic_parity``, ``equalized_odds`` and ``loss_parity`` turn
-      predictions and group labels into constraint values for any number of
-      groups, ready to pass to a dual optimizer.
+      ``demographic_parity``, ``equal_opportunity``, ``fpr_parity`` and
+      ``loss_parity`` turn predictions and group labels into constraint values for
+      any number of groups, ready to pass to a dual optimizer.
 
    .. grid-item-card:: :octicon:`server;1.5em` Distributed-ready
 
@@ -185,15 +185,6 @@ Start from a tutorial in the docs, or open one of the notebooks in the repositor
       .. card-footer::
 
          Tutorial :octicon:`arrow-right`
-
-   .. grid-item-card:: Loss parity
-      :link: https://github.com/humancompatible/train/blob/main/examples/fair_loss_constraint.ipynb
-
-      Bound the loss difference between groups, as in the benchmark paper.
-
-      .. card-footer::
-
-         Notebook :octicon:`link-external`
 
    .. grid-item-card:: Your own dual optimizer
       :link: tutorials/custom_algorithms

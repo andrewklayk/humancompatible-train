@@ -8,7 +8,7 @@ constraint functions and batch samplers for it.
 Fairness constraints
 --------------------
 
-Three popular fairness formulations are implemented in
+Four popular fairness formulations are implemented in
 ``humancompatible.train.fairness``:
 
 .. list-table::
@@ -21,8 +21,11 @@ Three popular fairness formulations are implemented in
    * - :func:`~humancompatible.train.fairness.constraints.demographic_parity`
      - Positive rate :math:`P(\hat Y = 1 \mid g)`
      - Predicted probabilities, groups
-   * - :func:`~humancompatible.train.fairness.constraints.equalized_odds`
-     - True-positive and false-positive rates
+   * - :func:`~humancompatible.train.fairness.constraints.equal_opportunity`
+     - True-positive rate :math:`P(\hat Y = 1 \mid Y = 1, g)`
+     - Predicted probabilities, groups, labels
+   * - :func:`~humancompatible.train.fairness.constraints.fpr_parity`
+     - False-positive rate :math:`P(\hat Y = 1 \mid Y = 0, g)`
      - Predicted probabilities, groups, labels
    * - :func:`~humancompatible.train.fairness.constraints.loss_parity`
      - Mean loss
@@ -37,7 +40,7 @@ What the functions return
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Each function computes a statistic :math:`s_g` for every group :math:`g` (positive
-rate, true- and false-positive rates, or mean loss) and, in ``"overall"`` mode, the
+rate, true-positive rate, false-positive rate, or mean loss) and, in ``"overall"`` mode, the
 same statistic :math:`s` over the whole batch. It returns a vector of gaps, shaped for a
 dual optimizer with ``is_ineq=True``: a constraint is satisfied when its value is
 :math:`\le 0`.
@@ -66,18 +69,18 @@ dual optimizer with ``is_ineq=True``: a constraint is satisfied when its value i
   bounds :math:`|s_i - s_j|` while each constraint stays smooth. ``absolute=True``
   halves the number of constraints, but each one is nonsmooth at 0.
 - **Overall mode is one-sided**: it penalizes only groups whose rate is below the
-  batch rate. ``loss_parity`` flips the sign (:math:`s_g - s`, or :math:`s_g / s - 1`
-  with ``ratio=True``), since a lower loss is better. Add ``absolute=True`` for a
-  two-sided constraint.
+  batch rate. ``fpr_parity`` and ``loss_parity`` flip the sign (:math:`s_g - s`, or
+  :math:`s_g / s - 1` with ``ratio=True``), since a lower false-positive rate or loss
+  is better. For ``fpr_parity``, this treats false positives as the harm: no group's
+  false-positive rate may exceed the batch rate by more than ``bound``. Add
+  ``absolute=True`` for a two-sided constraint.
 - **The ratio** is only available in overall mode. It is more comparable across
   datasets whose overall rate differs, but because it is non-linear, its mini-batch
   estimate is biased.
-- **equalized_odds** returns the true-positive-rate gaps followed by the
-  false-positive-rate gaps, so twice as many values.
 - **bound** is subtracted from every gap, so ``bound=0.05`` allows each gap to be at
   most 0.05.
-- **Absent groups**: if a group has no samples in the batch (for ``equalized_odds``,
-  no samples with the relevant label), every gap involving it is 0. This means "no
+- **Absent groups**: if a group has no samples in the batch (for ``equal_opportunity``
+  and ``fpr_parity``, no samples with the relevant label), every gap involving it is 0. This means "no
   evidence" rather than a spurious violation, and it reads as satisfied.
 
 Example
@@ -132,8 +135,9 @@ must be divisible by ``k``, and every group needs at least that many samples.
 - **By default the larger groups are undersampled**: the epoch ends when the smallest
   group runs out.
 - **Groups in** ``extend_groups`` (or every group, with ``True``) **are oversampled**
-  instead: their samples are reused evenly across batches, never twice in one batch,
-  so the epoch lasts as long as the largest group allows.
+  instead: their samples are reused evenly across batches, never twice in one batch.
+  The epoch then ends when the smallest group that is not extended runs out; with
+  ``extend_groups=True``, it lasts as long as the largest group allows.
 
 .. code-block:: python
 
