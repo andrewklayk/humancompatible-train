@@ -140,7 +140,7 @@ Examples
 
 .. rst-class:: hc-lead
 
-Start from a tutorial in the docs, or open one of the notebooks in the repository.
+Start from one of the tutorials.
 
 .. grid:: 1 2 3 3
    :gutter: 3
