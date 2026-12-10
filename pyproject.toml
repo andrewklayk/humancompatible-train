@@ -21,7 +21,8 @@ authors = [
     {name = "Jakub Marecek"},
 ]
 maintainers = [
-    {name = "Andrii Kliachkin", email = "kliacand@fel.cvut.cz"}
+    {name = "Andrii Kliachkin", email = "kliacand@fel.cvut.cz"},
+    {name = "Adam Bosak", email = "bosakad1@fel.cvut.cz"},
 ]
 description = "PyTorch-based package for constrained training of neural networks"
 readme = "README.md"

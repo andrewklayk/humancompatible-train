@@ -18,10 +18,10 @@ humancompatible.train
             <h1 class="hc-hero-title">Train neural networks that <span class="hc-grad">respect your constraints</span></h1>
             <p class="hc-hero-lead">
               Stochastic Lagrangian and SQP methods for PyTorch. Add fairness, safety or
-              physical constraints to an existing training loop with a one-line change.
+              physical constraints to an existing training loop with a few lines of code.
             </p>
             <div class="hc-hero-actions">
-              <a class="hc-btn hc-btn--primary" href="getting_started.html">Get started <span aria-hidden="true">&rarr;</span></a>
+              <a class="hc-btn hc-btn--primary" href="tutorials/basic_usage.html">Get started <span aria-hidden="true">&rarr;</span></a>
               <a class="hc-btn hc-btn--secondary" href="tutorials/index.html">Tutorials</a>
               <a class="hc-btn hc-btn--secondary" href="https://github.com/humancompatible/train">GitHub</a>
             </div>
@@ -118,12 +118,12 @@ Each method is implemented from its paper and exposed through the same PyTorch-s
    * - Method
      - Class
      - Reference
-   * - Smoothed augmented Lagrangian
+   * - Augmented Lagrangian method
      - :class:`~humancompatible.train.dual_optim.ALM`
      - `arXiv:2504.07607 <https://doi.org/10.48550/arXiv.2504.07607>`__
-   * - Inexact augmented Lagrangian, adaptive step
+   * - Stochastic inexact augmented Lagrangian (Stoc-iALM)
      - :class:`~humancompatible.train.dual_optim.iALM`
-     - `Comput. Optim. Appl. (2024) <https://doi.org/10.1007/s10589-023-00521-z>`__
+     - `arXiv:2212.09513 <https://arxiv.org/abs/2212.09513>`__
    * - Stochastic penalty-barrier method (SPBM)
      - :class:`~humancompatible.train.dual_optim.PBM`
      - `arXiv:2605.18618 <https://arxiv.org/abs/2605.18618>`__
@@ -232,7 +232,6 @@ and the SPBM paper if you use ``PBM``:
    :hidden:
 
    Install <install>
-   Get Started <getting_started>
    Tutorials <tutorials/index>
    API Reference <api_reference/index>
    Support <support>

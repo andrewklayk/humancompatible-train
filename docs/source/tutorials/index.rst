@@ -10,9 +10,10 @@ Guides to the theory and the main APIs, and complete examples you can run.
       :link: copt_overview
       :link-type: doc
 
-      Problem formulation, the Lagrangian, and why primal-dual updates fit deep learning.
+      The constrained problem, its stochastic estimates, primal-dual updates, and how the
+      package implements them.
 
-   .. grid-item-card:: :octicon:`rocket;1.5em` Basic usage: fairness
+   .. grid-item-card:: :octicon:`rocket;1.5em` Getting started
       :link: basic_usage
       :link-type: doc
 
@@ -31,17 +32,17 @@ Guides to the theory and the main APIs, and complete examples you can run.
       The pre-implemented fairness constraints, what they return, and batch
       samplers that control group composition.
 
-   .. grid-item-card:: :octicon:`share-android;1.5em` DAG structure learning
-      :link: learn_DAG
-      :link-type: doc
-
-      Recover a causal graph from data, with acyclicity as an equality constraint.
-
    .. grid-item-card:: :octicon:`beaker;1.5em` Physics-informed networks
       :link: learn_PDE
       :link-type: doc
 
       Solve a Poisson equation with the boundary conditions as constraints.
+
+   .. grid-item-card:: :octicon:`share-android;1.5em` DAG structure learning
+      :link: learn_DAG
+      :link-type: doc
+
+      Recover a causal graph from data, with acyclicity as an equality constraint.
 
    .. grid-item-card:: :octicon:`tools;1.5em` Custom dual optimizers
       :link: custom_algorithms
@@ -54,9 +55,9 @@ Guides to the theory and the main APIs, and complete examples you can run.
    :maxdepth: 1
 
    Constrained Optimization Overview <copt_overview>
-   Basic Usage: Fairness <basic_usage>
+   Getting Started <basic_usage>
    Ghost-Penalty SQP <ghost_sqp_fairness>
    Fairness Constraints and Samplers <fairness>
-   DAG Structure Learning <learn_DAG>
    Physics-Informed Networks <learn_PDE>
+   DAG Structure Learning <learn_DAG>
    Custom Dual Optimizers <custom_algorithms>

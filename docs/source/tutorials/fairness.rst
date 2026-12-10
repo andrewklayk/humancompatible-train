@@ -78,11 +78,11 @@ dual optimizer with ``is_ineq=True``: a constraint is satisfied when its value i
 - **The ratio** is only available in overall mode. It is more comparable across
   datasets whose overall rate differs, but because it is non-linear, its mini-batch
   estimate is biased.
-- **bound** (:math:`\varepsilon`) is subtracted from every gap, so ``bound=0.05`` allows each gap to be at
-  most 0.05.
+- **bound** (:math:`\varepsilon`) is subtracted from every gap, so ``bound=0.05``
+  allows each gap to be at most 0.05.
 - **Absent groups**: if a group has no samples in the batch (for ``equal_opportunity``
-  and ``fpr_parity``, no samples with the relevant label), every gap involving it is 0. This means "no
-  evidence" rather than a spurious violation, and it reads as satisfied.
+  and ``fpr_parity``, no samples with the relevant label), every gap involving it is 0.
+  This means "no evidence" rather than a spurious violation, and it reads as satisfied.
 
 Example
 ~~~~~~~
