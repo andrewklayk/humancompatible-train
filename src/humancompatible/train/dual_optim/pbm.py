@@ -34,7 +34,6 @@ class PBM(DualOptimizer):
         dual_range: Tuple[float, float] = (1e-5, 100.0),
         penalty_range: Tuple[float, float] = (0.1, 1.0),
         device=None,
-        primal_update_process_length=1,  # length of the primal update process - if =1, is the original algorithm,
         rho=None,  # only used if penalty_update == 'alm': p = rho * lambda (ALM's penalty is 1/rho); by default rho = 2.0
         process_group: Optional[dist.ProcessGroup] = None,
         name: Optional[str] = None,
@@ -48,9 +47,7 @@ class PBM(DualOptimizer):
 
         self.dual_range = dual_range
         self.penalty_range = penalty_range
-        self.primal_update_process_length = primal_update_process_length
         self.gamma = gamma
-        self.inner_iter = 0  # modulo inner loop iters
 
         params, settings = self._make_group(
             m,
@@ -61,7 +58,6 @@ class PBM(DualOptimizer):
             init_penalties,
             dual_range,
             penalty_range,
-            primal_update_process_length,
             rho=rho,
             device=device,
         )
@@ -84,7 +80,6 @@ class PBM(DualOptimizer):
         init_penalties: float | Tensor = None,
         dual_range: Tuple[float, float] = None,
         penalty_range: Tuple[float, float] = None,
-        primal_update_process_length: int = 1,
         rho=None,
         device=None,
     ):
@@ -154,7 +149,6 @@ class PBM(DualOptimizer):
                 "p_mult": p_mult,
                 "penalty_update": penalty_update,
                 "pbf": pbf,
-                "primal_update_process_length": primal_update_process_length,
                 "rho": rho,
             }
         )
@@ -179,7 +173,6 @@ class PBM(DualOptimizer):
         init_duals: float | Tensor = None,
         init_penalties: float | Tensor = None,
         *,
-        primal_update_process_length: int = 1,
         rho: float = None,
         name: str = None,
     ) -> None:
@@ -198,8 +191,6 @@ class PBM(DualOptimizer):
         :type init_duals: float | Tensor
         :param init_penalties: Initial values for the penalty variables in this group; must be > 0. Defaults to penalty upper bound for all.
         :type init_penalties: float | Tensor
-        :param primal_update_process_length: Length of the primal update process for this group. If 1 (default), uses original algorithm variant.
-        :type primal_update_process_length: int
         :param rho: Penalty multiplier for ``penalty_update='alm'`` (:math:`p = \\rho y`); ignored otherwise. If None, inherits from parent, except when ``penalty_update='alm'`` is passed explicitly, which falls back to 2.0.
         :type rho: float
         :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
@@ -218,7 +209,6 @@ class PBM(DualOptimizer):
             init_penalties,
             self.dual_range,
             self.penalty_range,
-            primal_update_process_length,
             rho=rho,
             device=self._device,
         )
@@ -242,9 +232,6 @@ class PBM(DualOptimizer):
             group["params"][1].detach().clone(),
         )
 
-    def _should_update(self, group: dict[str, Any]) -> bool:
-        # Enables the variant with several primal steps per dual step.
-        return self.inner_iter + 1 == group["primal_update_process_length"]
 
     def _dual_update(self, group: dict[str, Any], c: Tensor) -> None:
         duals, penalties = group["params"][0], group["params"][1]
@@ -278,22 +265,16 @@ class PBM(DualOptimizer):
         pbf_val = penalty_barrier_funcs[group["pbf"]]["f"](c / pen)
         lagrangian.add_((lam * pen) @ pbf_val)
 
-    def _end_of_step(self) -> None:
-        self.inner_iter = (self.inner_iter + 1) % self.primal_update_process_length
 
     def _extra_state(self) -> dict[str, Any]:
         return {
             "dual_range": self.dual_range,
             "penalty_range": self.penalty_range,
-            "inner_iter": self.inner_iter,
         }
 
     def _load_extra_state(self, state: dict[str, Any]) -> None:
         self.dual_range = state["dual_range"]
         self.penalty_range = state["penalty_range"]
-        # .get() so that checkpoints written before the counter was persisted
-        # still load.
-        self.inner_iter = state.get("inner_iter", self.inner_iter)
 
 
 penalty_barrier_funcs = {
@@ -437,8 +418,6 @@ PBM.__doc__ = r"""
     :type dual_range: Tuple[float, float]
     :param penalty_range: Safeguarding range for penalty variables; they will be ``clamp``-ed to this range. Must be strictly positive, since the surrogate divides by the penalties. Defaults to ``(0.1, 1.0)``.
     :type penalty_range: Tuple[float, float]
-    :param primal_update_process_length: Number of primal steps per dual/penalty update. `1` (default) is the original algorithm.
-    :type primal_update_process_length: int
     :param rho: Penalty multiplier for ``penalty_update='alm'`` (ignored otherwise; defaults to 2.0 with a warning), which sets :math:`p_{k+1} = \rho y_{k+1}`. Together with ``pbf='augmented_lagrangian'``, the surrogate term is the HPR term of :class:`~.alm.ALM` with ``penalty = 1 / rho``, and the dual update is ALM's with ``lr = (1 - gamma) / rho``. The methods still differ in that PBM's surrogate uses the pre-update :math:`y_k` (ALM: :math:`y_{k+1}`), the first step uses ``init_penalties`` rather than :math:`\rho y_0`, and the penalties are clamped to ``penalty_range``, which must be widened for :math:`p = \rho y` to hold.
     :type rho: float
     :param device: Device for the dual and penalty variables. Defaults to that of ``init_duals`` if it is a tensor, else torch's default.
