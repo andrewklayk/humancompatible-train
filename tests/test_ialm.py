@@ -22,11 +22,30 @@ class TestiALM(unittest.TestCase):
         self.assertTrue(torch.allclose(lagrangian, expected))
 
     def test_ialm_update(self):
-        # init_duals=zeros so the baseline is 0; duals should increase toward constraints
-        alm = iALM(m=3, penalty=1.0, gamma=1.0, sigma=1.0, init_duals=torch.zeros(3))
-        duals_before = alm.duals.clone()
-        alm.update(self.constraints)
-        self.assertTrue(torch.all(alm.duals > duals_before))
+        # dual step size is min(penalty, gamma / ||c||)
+        c = torch.tensor([3.0, 4.0])  # ||c|| = 5
+        capped = iALM(m=2, penalty=1.0, gamma=0.1, sigma=1.0, init_duals=0.0)
+        capped.update(c)
+        torch.testing.assert_close(capped.duals, 0.02 * c)
+        uncapped = iALM(m=2, penalty=0.5, gamma=1e6, sigma=1.0, init_duals=0.0)
+        uncapped.update(c)
+        torch.testing.assert_close(uncapped.duals, 0.5 * c)
+
+    def test_sigma_schedule_on_inequality_group(self):
+        # d_k = ([y + rho c]_+ - y) / rho, step = min(rho_k, gamma/||d_k||), rho_{k+1} = 2 rho_k.
+        # surrogate (with updated y, rho): loss + (||[y + rho c]_+||^2 - ||y||^2) / (2 rho)
+        # k  rho_k  d_k     step  y_{k+1}  rho_{k+1}  [y + rho c]_+  lagrangian
+        # 0  1      [1,-1]  1     [2,0]    2          [4,0]          5 + 12/4   = 8
+        # 1  2      [1, 0]  2     [4,0]    4          [8,0]          5 + 48/8   = 11
+        # 2  4      [1, 0]  3*    [7,0]    8          [15,0]         5 + 176/16 = 16
+        # * capped: gamma/||d|| = 3 < rho = 4
+        c = torch.tensor([1.0, -3.0])
+        alm = iALM(m=2, penalty=1.0, sigma=2.0, gamma=3.0, init_duals=1.0, is_ineq=True)
+        for y, rho, lag in [([2.0, 0.0], 2.0, 8.0), ([4.0, 0.0], 4.0, 11.0), ([7.0, 0.0], 8.0, 16.0)]:
+            out = alm.update_forward(self.loss, c)
+            torch.testing.assert_close(alm.duals, torch.tensor(y))
+            torch.testing.assert_close(alm.param_groups[0]["penalty"], torch.tensor(rho))
+            torch.testing.assert_close(out, torch.tensor(lag))
 
     def test_forward_does_not_corrupt_momentum_buffer(self):
         # Calling forward() then update() must give the same duals as update() alone.

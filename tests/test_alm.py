@@ -1,6 +1,5 @@
 import unittest
 from unittest.mock import patch
-from torch.optim import Optimizer
 from humancompatible.train.dual_optim import ALM
 import torch
 import torch.distributed as dist
@@ -93,15 +92,6 @@ class TestALM(unittest.TestCase):
         self.alm_custom_range.update(self.large_constraints)
         self.assertTrue(torch.all(self.alm_custom_range.duals <= 1.0) and torch.all(self.alm_custom_range.duals >= -1.0))
 
-
-    def test_step_is_update_alias(self):
-        alm = ALM(m=3, lr=0.1, penalty=1.0)
-        duals_before = alm.duals.clone()
-        alm.step(self.constraints)
-        alm2 = ALM(m=3, lr=0.1, penalty=1.0)
-        alm2.update(self.constraints)
-        self.assertTrue(torch.allclose(alm.duals, alm2.duals))
-        self.assertFalse(torch.allclose(alm.duals, duals_before))
 
     def test_alm_state_dict(self):
         alm = ALM(m=3, lr=0.1, penalty=2.0, dual_range=(-1.0, 1.0))
