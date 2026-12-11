@@ -1,11 +1,8 @@
 """
 Minimal tests for the Ghost-penalty SQP solver.
 
-This subpackage had no tests at all. These cover only the construction path and
-one step end to end -- enough to catch the class being unusable, which it was:
-``GhostSQP(..., rng=None)`` raised AttributeError on a misspelled
-``np.random.default_rng``. The MLMC unbiasedness and ghost-relaxation properties
-deserve their own tests and are not covered here.
+Covers construction, one step end to end, the oracle and the subproblem solvers.
+The MLMC unbiasedness and ghost-relaxation properties are not covered here.
 """
 
 import unittest
@@ -36,7 +33,6 @@ def _problem(n=6, d=3, seed=0):
 
 class TestGhostSQPConstruction(unittest.TestCase):
     def test_default_rng_is_constructible(self):
-        # Regression: this raised AttributeError from a misspelled default_rng.
         solver = GhostSQP(*_problem())
         self.assertIsInstance(solver.rng, np.random.Generator)
 

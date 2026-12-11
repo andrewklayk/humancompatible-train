@@ -1,5 +1,3 @@
-from turtle import update
-
 import unittest
 from unittest.mock import patch
 from torch.optim import Optimizer
@@ -97,14 +95,14 @@ class TestALM(unittest.TestCase):
         state_dict = alm.state_dict()
         self.assertEqual(state_dict["state"]["penalty"], 2.0)
 
-class TestALMFixes(unittest.TestCase):
-    """Tests for fix 1 (momentum buffer in forward) and fix 2 (multi-group slicing)."""
+class TestALMStateAndGroups(unittest.TestCase):
+    """forward() leaves the momentum buffer alone; multi-group slicing."""
 
     def setUp(self):
         self.loss = torch.tensor(5.0)
         self.constraints = torch.tensor([1.0, 2.0, 3.0, 10.0, 20.0, 30.0])
 
-    # --- Fix 1: forward() must not advance the momentum buffer ---
+    # --- forward() must not advance the momentum buffer ---
 
     def test_forward_does_not_corrupt_momentum_buffer(self):
         # Calling forward() then update() must give the same duals as update() alone.
@@ -131,7 +129,7 @@ class TestALMFixes(unittest.TestCase):
 
         self.assertTrue(torch.allclose(alm_combined.duals, alm_separate.duals))
 
-    # --- Fix 2: multi-group constraint slicing ---
+    # --- multi-group constraint slicing ---
 
     def test_multi_group_update_slices_correctly(self):
         alm = ALM(m=2, lr=0.1, penalty=1.0)
@@ -170,12 +168,11 @@ class TestALMFixes(unittest.TestCase):
 
 
 class TestALMHPR(unittest.TestCase):
-    """The ``augmentation="hpr"`` option.
+    """The HPR augmented Lagrangian (any ``penalty > 0``).
 
     Constraints are ``c <= 0``; ``rho`` is the penalty and ``sigma = y + rho*c`` the
-    trial multiplier. HPR differs from the default only on inequality groups, and there
-    only in that the surrogate's weight on ``dc/dtheta`` is ``max(0, sigma)`` rather
-    than ``max(y, sigma)``.
+    trial multiplier. On inequality groups the surrogate's weight on ``dc/dtheta`` is
+    ``max(0, sigma)``; on equality groups HPR is ``y.c + (rho/2)||c||^2``.
     """
 
     def setUp(self):

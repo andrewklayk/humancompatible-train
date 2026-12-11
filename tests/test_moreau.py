@@ -13,7 +13,7 @@ class TestMoreauEnvelope(unittest.TestCase):
         a, b = torch.nn.Parameter(torch.ones(2)), torch.nn.Parameter(torch.ones(2))
         opt = MoreauEnvelope(torch.optim.SGD([a, b], lr=0.1))
         a.sum().backward()
-        opt.step()  # used to fail on b.grad being None
+        opt.step()
         self.assertIsNone(b.grad)
 
     def test_group_added_after_wrapping_gets_prox_term(self):

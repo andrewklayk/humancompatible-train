@@ -26,15 +26,14 @@ class TestnuPI(unittest.TestCase):
         self.assertTrue(torch.allclose(opt.duals, 0.1 * self.constraints))
 
 
-class TestnuPIFixes(unittest.TestCase):
-    """Tests for fix 1 (buffer in forward) and fix 2 (multi-group slicing)."""
+class TestnuPIStateAndGroups(unittest.TestCase):
+    """forward() leaves the EMA buffer alone; multi-group slicing."""
 
     def setUp(self):
         self.loss = torch.tensor(5.0)
 
-    # --- Fix 1: forward() must not advance the EMA buffer ---
-    # nuPI's buffer is unconditionally updated in the original code, making this
-    # the most severe instance of the bug: it fires even without any momentum setting.
+    # --- forward() must not advance the EMA buffer ---
+    # nuPI updates its buffer on every dual step, with no momentum setting to turn it off.
 
     def test_forward_does_not_corrupt_ema_buffer(self):
         # Calling forward() then update() must give the same duals as update() alone.
@@ -60,7 +59,7 @@ class TestnuPIFixes(unittest.TestCase):
 
         self.assertTrue(torch.allclose(opt_combined.duals, opt_separate.duals))
 
-    # --- Fix 2: multi-group constraint slicing ---
+    # --- multi-group constraint slicing ---
 
     def test_multi_group_update_slices_correctly(self):
         # kp=0 so update is purely λ += ki * c, easy to verify
@@ -106,7 +105,6 @@ class TestnuPIFirstStep(unittest.TestCase):
 
     def test_first_step_no_proportional_term(self):
         # With ξ₀=0 (default) the paper says θ₁ = θ₀ + κᵢe₀ + κₚ·0 = θ₀ + κᵢe₀.
-        # The old code wrongly applied the t≥1 formula: θ₁ = θ₀ + (κᵢ + κₚ(1−ν))e₀.
         c = torch.tensor([1.0, 2.0, 3.0])
         opt = nuPI(m=3, nu=0.9, ki=0.1, kp=0.5)
         opt.update(c)
