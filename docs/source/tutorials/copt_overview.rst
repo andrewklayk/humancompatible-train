@@ -80,13 +80,17 @@ scheme has been shown to reduce oscillations compared to the simultaneous one, w
 In the package
 --------------
 
-The two steps above are performed by two optimizers:
+Every primal-dual method in the package has the same structure as the Lagrangian method
+above, split between two optimizers:
 
 - A **dual optimizer**, a subclass of ``DualOptimizer``, performs the dual step.
-  ``update_forward(loss, constraints)`` updates the multipliers from :math:`\bar g(x_k)`
-  and returns the surrogate, here :math:`\bar{\mathcal{L}}(x_k, y_{k+1})`. Calling
-  ``forward(loss, constraints)`` before the primal step and ``update(constraints)`` after
-  it gives the simultaneous scheme instead.
+  ``update_forward(loss, constraints)`` updates its dual variables from
+  :math:`\bar g(x_k)` and returns a scalar surrogate of the constrained problem. For the
+  Lagrangian method above, the dual variables are the multipliers and the surrogate is
+  :math:`\bar{\mathcal{L}}(x_k, y_{k+1})`; the other methods use other surrogates and dual
+  updates, listed below. Calling ``forward(loss, constraints)``, which builds the
+  surrogate at the current dual variables, before the primal step and
+  ``update(constraints)`` after it gives the simultaneous scheme instead.
 - **Any PyTorch optimizer**, such as SGD or Adam, performs the primal step on the
   surrogate.
 
