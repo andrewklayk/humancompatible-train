@@ -389,7 +389,9 @@ class DualOptimizer(Optimizer, abc.ABC):
         """
         self._walk(None, constraints, update=True)
 
-    step = update
+    def step(self, constraints) -> None:
+        """Alias for :meth:`update`."""
+        self.update(constraints)
 
     def update_forward(self, loss: Tensor, constraints) -> Tensor:
         """Update the dual variables and build the surrogate in one pass.
