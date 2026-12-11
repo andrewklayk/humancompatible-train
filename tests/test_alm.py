@@ -10,6 +10,7 @@ class TestALM(unittest.TestCase):
     def setUp(self):
         # Initialize ALM instances for reuse in tests
         self.alm_default = ALM(m=3, lr=0.1, penalty=1.0)
+        self.alm_restart = ALM(m=3, lr=0.1, restart=True, init_duals=5, is_ineq=True)
         self.alm_custom_range = ALM(m=3, lr=0.1, penalty=1.0, dual_range=(-1.0, 1.0))
         self.alm_momentum = ALM(m=3, lr=0.1, penalty=1.0, momentum=0.9, dampening=0.5)
 
@@ -65,7 +66,19 @@ class TestALM(unittest.TestCase):
         # Check if momentum is applied correctly
         self.assertTrue(torch.allclose(self.alm_momentum.duals, expected_duals))
 
-
+    def test_alm_update_restart(self):
+        self.assertFalse(
+            torch.allclose(
+                self.alm_restart.duals,
+                torch.zeros_like(self.alm_restart.duals)
+            ))
+        self.alm_restart.update(torch.full((3,), -1))
+        self.assertTrue(
+            torch.allclose(
+                self.alm_restart.duals,
+                torch.zeros_like(self.alm_restart.duals)
+            ))
+        
     def test_alm_update_forward(self):
         lagrangian = self.alm_default.update_forward(self.loss, self.constraints)
         expected_lagrangian = self.loss + torch.dot(self.alm_default.duals, self.constraints) + 0.5 * self.alm_default.penalty * torch.dot(self.constraints, self.constraints)
@@ -308,7 +321,7 @@ class TestALMHPR(unittest.TestCase):
 
     # --- validation and checkpointing ---
 
-    def test_rejects_nonpositive_penalty(self):
+    def test_rejects_negative_penalty(self):
         # penalty=0 deliberately means the plain Lagrangian, whatever the augmentation
         self.assertIsNone(ALM(m=3, lr=0.1, penalty=0.0, augmentation="hpr").augmentation)
         with self.assertRaises(ValueError):
