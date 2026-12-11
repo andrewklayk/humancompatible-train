@@ -218,7 +218,7 @@ def _update_duals(
 iALM.__doc__ = (
     r"""
     Dual optimizer for the stochastic inexact augmented Lagrangian method (Stoc-iALM),
-    with the adaptive dual step size of Algorithm 1 in Li et al. (2022),
+    with the adaptive dual step size of Li et al. (2022),
     https://arxiv.org/abs/2212.09513. Creates and updates dual variables.
 
     .. math::
@@ -231,8 +231,8 @@ iALM.__doc__ = (
 
     Each group's penalty :math:`\beta` is multiplied by its :math:`\sigma` right after
     its dual step and before the surrogate is built, giving the geometric penalty
-    schedule of the inexact ALM with the multiplier and penalty paired as in
-    Algorithm 1.
+    schedule of the inexact ALM with the multiplier and penalty paired as in the
+    reference.
 
     For constraint groups registered with ``is_ineq=True`` the slack reformulation
     :math:`\bar g(x) + s = 0,\ s \ge 0` of the paper is used with the slack minimised

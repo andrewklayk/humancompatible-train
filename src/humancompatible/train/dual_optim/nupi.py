@@ -128,10 +128,10 @@ class nuPI(DualOptimizer):
         kp = group.get("kp", 0.0)
 
         if not group.get("_momentum_initialized", False):
-            # t=0: lambda_1 = lambda_0 + ki*c_0 + kp*xi_0  (paper Lemma 2, eq. 15a)
+            # first step: y_1 = y_0 + ki*g_0 + kp*buffer_0, with buffer_0 = 0
             duals.add_(c, alpha=ki).add_(buffer, alpha=kp)
         else:
-            # t>=1: general recursion (paper Lemma 2, eq. 15c)
+            # later steps: general recursion
             _update_duals(duals, buffer, c, group["nu"], ki, kp)
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
@@ -168,7 +168,7 @@ nuPI.__doc__ = r"""
 
     With integral gain :math:`\kappa_i` (``ki``), proportional gain :math:`\kappa_p`
     (``kp``) and decay :math:`\nu` (``nu``) of the error buffer :math:`\beta`, every
-    step after the first applies (Lemma 2, eq. 15c)
+    step after the first applies
 
     .. math::
         y_{k+1} & \leftarrow y_k + \kappa_i \bar g(x_k) + \kappa_p (1 - \nu) \big( \bar g(x_k) - \beta_{k-1} \big)
@@ -177,7 +177,7 @@ nuPI.__doc__ = r"""
 
         \bar{\mathcal{L}}_{k+1} & \leftarrow \bar f(x_k) + y_{k+1}^\top \bar g(x_k)
 
-    The first step (Lemma 2, eq. 15a) is plain dual ascent,
+    The first step is plain dual ascent,
     :math:`y_1 \leftarrow y_0 + \kappa_i \bar g(x_0)`, and leaves the buffer at
     :math:`\beta_0 = 0`: :math:`\bar g(x_0)` never enters it. The multipliers are
     clamped to ``dual_range``, whose lower bound is raised to 0 for inequality groups.

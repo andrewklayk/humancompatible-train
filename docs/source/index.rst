@@ -98,8 +98,6 @@ The library keeps the PyTorch workflow you already have and handles the multipli
       any number of groups, ready to pass to a dual optimizer.
 
    .. grid-item-card:: :octicon:`server;1.5em` Distributed-ready
-      :link: tutorials/ddp
-      :link-type: doc
 
       Pass a process group and constraint values are averaged across workers,
       so every replica keeps identical multipliers.
@@ -184,6 +182,16 @@ Start from one of the tutorials.
       :link-type: doc
 
       Learn a directed acyclic graph from data under an acyclicity constraint.
+
+      .. card-footer::
+
+         Tutorial :octicon:`arrow-right`
+
+   .. grid-item-card:: Data-parallel training
+      :link: tutorials/ddp
+      :link-type: doc
+
+      Train with ``DistributedDataParallel`` while every rank keeps identical multipliers.
 
       .. card-footer::
 

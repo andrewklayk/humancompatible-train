@@ -5,8 +5,8 @@ n-dimensional space. ``solve_subproblem`` can also solve the QP through its
 dual and/or without the trust region (see its options; :class:`.GhostConfig`
 enables both by default, which departs from the paper).
 
-* ``compute_kappa``    -- the ghost-penalty relaxation κ(x), Eq. (4), via an LP.
-* ``solve_subproblem`` -- the search-direction QP, Eq. (3), via ``qpsolvers``.
+* ``compute_kappa``    -- the ghost-penalty relaxation κ(x), via an LP.
+* ``solve_subproblem`` -- the search-direction QP, via ``qpsolvers``.
 """
 
 import numpy as np
@@ -28,7 +28,7 @@ def compute_kappa(
         lamb: float,
         rho: float
     ) -> float:
-    """Ghost-penalty relaxation κ(x), Eq. (4):
+    """Ghost-penalty relaxation κ(x):
 
         κ(x) = (1-λ) max_i {C_i(x)_+}
              + λ  min_d { max_i (C_i(x) + ∇C_i(x)^T d)_+  :  ||d||_∞ ≤ ρ }
@@ -78,7 +78,7 @@ def solve_subproblem(
         solve_dual: bool = False,
         solve_relaxed: bool = False
     )-> np.ndarray:
-    """Search-direction QP, Eq. (3):
+    """Search-direction QP:
 
         min_d  ∇F(x)^T d + (τ/2) ||d||^2
         s.t.   C(x) + ∇C(x)^T d ≤ κ(x) e            (m linear inequalities)
