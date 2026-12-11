@@ -44,6 +44,12 @@ Guides to the theory and the main APIs, and complete examples you can run.
 
       Recover a causal graph from data, with acyclicity as an equality constraint.
 
+   .. grid-item-card:: :octicon:`server;1.5em` Data-parallel training
+      :link: ddp
+      :link-type: doc
+
+      Train with ``DistributedDataParallel`` while every rank keeps identical multipliers.
+
    .. grid-item-card:: :octicon:`tools;1.5em` Custom dual optimizers
       :link: custom_algorithms
       :link-type: doc
@@ -60,4 +66,5 @@ Guides to the theory and the main APIs, and complete examples you can run.
    Fairness Constraints and Samplers <fairness>
    Physics-Informed Networks <learn_PDE>
    DAG Structure Learning <learn_DAG>
+   Data-Parallel Training <ddp>
    Custom Dual Optimizers <custom_algorithms>
