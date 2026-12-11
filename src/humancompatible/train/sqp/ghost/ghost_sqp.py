@@ -3,14 +3,14 @@ Stochastic ghost-penalty SQP (Facchinei & Kungurtsev, 2025).
 
 Solves the expectation-constrained nonconvex problem
 
-    min_x  F(x) = E[f(x, ξ)]   s.t.   C_i(x) = E[c_i(x, ζ)] ≤ 0,  i = 1..m
+    min_x  F(x) = E[f(x, ξ)]   s.t.   G(x) = E[g(x, ζ)] ≤ 0   (m constraints)
 
-with the diminishing-step scheme of Section 2: at major iteration ν it estimates
-the SCP search direction d̃(x^ν)  and takes the step
+with the diminishing-step scheme of Section 2: at major iteration k it estimates
+the SCP search direction d̃(x_k) and takes the step
 
-    x^{ν+1} = x^ν + γ^ν d̃(x^ν),       γ^ν = γ0 / ν^p.
+    x_{k+1} = x_k + γ_k d̃(x_k),       γ_k = γ0 / k^p.
 
-For p ∈ (0.5, 1], Σ γ^ν = ∞ and Σ (γ^ν)^2 < ∞; γ0 < 1 gives γ^1 < 1. No penalty
+For p ∈ (0.5, 1], Σ γ_k = ∞ and Σ γ_k^2 < ∞; γ0 < 1 gives γ_1 < 1. No penalty
 parameter is tuned and no line search is performed.
 
 The method of the paper corresponds to
@@ -68,7 +68,7 @@ class GhostConfig:
     rho: float = 0.8
     #: Ghost-penalty weight λ ∈ (0, 1).
     lambda_: float = 0.5
-    #: Step-size scale; γ^ν = γ0 / ν^p (γ0 < 1 ⇒ γ^1 < 1).
+    #: Step-size scale γ0 of γ_k = γ0 / k^p (γ0 < 1 ⇒ γ_1 < 1).
     gamma0: float = 0.9
     #: Decay exponent p; any p ∈ (0.5, 1] gives Σγ = ∞, Σγ² < ∞.
     gamma_power: float = 1.0
@@ -143,7 +143,7 @@ class GhostSQP:
         :meth:`step`.
     :type objective_fn: Callable | None; defaults to None
     :param constraint_fns: One ``callable(net, batch) -> scalar tensor`` per
-        constraint :math:`c_i \le 0`, or a single
+        constraint :math:`g_i \le 0`, or a single
         ``callable(net, batch) -> (m,) tensor`` (preferable for large :math:`m`,
         as it needs one forward pass instead of :math:`m`; see
         :func:`.oracle.evaluate_oracle`), or ``None`` to pass the
@@ -183,7 +183,7 @@ class GhostSQP:
 
 
     def gamma(self, nu):
-        """Diminishing step size γ^ν = γ0 / ν^p."""
+        """Diminishing step size γ_k = γ0 / k^p at iteration k (``nu``)."""
         return self.cfg.gamma0 / nu ** self.cfg.gamma_power
 
     @torch.no_grad()
@@ -210,7 +210,7 @@ class GhostSQP:
             :func:`torch.autograd.grad`, which consumes the graph; ``.grad`` is
             neither read nor zeroed, so do not call ``.backward()`` yourself.
         :param constraints: Tensor of the :math:`m` constraint values
-            :math:`c_i \\le 0` (any shape; flattened), with its autograd graph.
+            :math:`\\bar g_i \\le 0` (any shape; flattened), with its autograd graph.
             Unlike the dual optimizers, lists and mappings are not accepted.
         :return: Diagnostics dict with keys ``iter``, ``gamma``, ``step_norm``,
             ``kappa``, ``constraint_values``, and ``N``, ``p_N``,

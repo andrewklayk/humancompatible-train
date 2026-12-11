@@ -5,10 +5,12 @@ from torch.optim import Optimizer
 class MoreauEnvelope(Optimizer):
     r"""
     A wrapper over a PyTorch `Optimizer` that adds the gradient of the Moreau-envelope
-    smoothing term :math:`\frac{\mu}{2} \|\theta - z\|^2` before each primal step.
+    smoothing term :math:`\frac{\mu}{2} \|x - z\|^2` before each primal step, as in the
+    smoothed primal-dual methods of Huang, Zhang & Alacaoglu (2025),
+    https://arxiv.org/abs/2504.07607.
 
     The prox centre :math:`z` is an EMA of the iterates, updated from the *pre-step*
-    iterate :math:`\theta_t`: :math:`z \leftarrow (1 - \beta) z + \beta \theta_t`.
+    iterate :math:`x_k`: :math:`z \leftarrow (1 - \beta) z + \beta x_k`.
     It is created per parameter at the first step that parameter has a gradient, so
     param groups added to the wrapped optimizer later are covered too. Any other
     attribute is delegated to the wrapped optimizer.
@@ -48,7 +50,7 @@ class MoreauEnvelope(Optimizer):
         self.blacklist = blacklist or []
 
     def step(self) -> None:
-        """Add :math:`\\mu(\\theta - z)` to each parameter's gradient, then step the
+        """Add :math:`\\mu(x - z)` to each parameter's gradient, then step the
         wrapped optimizer. Unlike :meth:`torch.optim.Optimizer.step`, takes no closure."""
         update_z = self.iter + 1 == self.primal_update_process_length
         with torch.no_grad():
@@ -89,9 +91,11 @@ class MoreauEnvelope(Optimizer):
     # shadowing the delegation. shortcut: prox centres _z are not saved, so they
     # restart at the current iterate on resume; save them if that matters.
     def state_dict(self):
+        """State of the wrapped optimizer. The prox centres are not included."""
         return self.optimizer.state_dict()
 
     def load_state_dict(self, state_dict):
+        """Load the state of the wrapped optimizer, as returned by :meth:`state_dict`."""
         self.optimizer.load_state_dict(state_dict)
 
 

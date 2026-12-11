@@ -245,7 +245,7 @@ class PBM(DualOptimizer):
         :type momentum: float
         :param primal_update_process_length: Length of the primal update process for this group. If 1 (default), uses original algorithm variant.
         :type primal_update_process_length: int
-        :param rho: Penalty multiplier for ``penalty_update='alm'`` (:math:`\\mathbf{p} = \\rho \\pmb{\\lambda}`); ignored otherwise. If None, inherits from parent, except when ``penalty_update='alm'`` is passed explicitly, which falls back to 2.0.
+        :param rho: Penalty multiplier for ``penalty_update='alm'`` (:math:`p = \\rho y`); ignored otherwise. If None, inherits from parent, except when ``penalty_update='alm'`` is passed explicitly, which falls back to 2.0.
         :type rho: float
         :param name: Name for this group, used when passing constraints as a mapping. Defaults to `group<k>`.
         :type name: str
@@ -454,39 +454,39 @@ penalty_updates = {
 
 
 PBM.__doc__ = r"""
-    A Dual Optimizer that works on the dual maximization tasks according to the Penalty-Barrier Method rule. Creates and updates dual variables and per-constraint penalties.
+    Dual optimizer for the stochastic penalty-barrier method (SPBM). Creates and
+    updates the multipliers and per-constraint penalties.
     Reference: https://arxiv.org/abs/2605.18618
 
-    With multipliers :math:`\pmb{\lambda}`, penalties :math:`\mathbf{p}` and
-    penalty-barrier function :math:`\varphi` (``pbf``):
+    With multipliers :math:`y`, penalties :math:`p` and penalty-barrier function
+    :math:`\varphi` (``pbf``), the sampled Lagrangian and the dual update are
 
     .. math::
-        \mathcal{L}_t = f_t(\theta_t) + \sum_i \lambda_{t,i} \, p_{t,i} \, \varphi \left( \frac{c_{t,i}(\theta_t)}{p_{t,i}} \right)
+        \bar{\mathcal{L}}_k = \bar f(x_k) + \sum_i y_{k,i} \, p_{k,i} \, \varphi \left( \frac{\bar g_i(x_k)}{p_{k,i}} \right)
 
-        \pmb{\lambda}_{t+1} \leftarrow \gamma \pmb{\lambda}_t + (1 - \gamma) \pmb{\lambda}_t \varphi' \left( \frac{\mathbf{c}_t}{\mathbf{p}_t} \right)
+        y_{k+1} \leftarrow \gamma y_k + (1 - \gamma) y_k \varphi' \left( \frac{\bar g(x_k)}{p_k} \right)
 
-    Unlike the other dual optimizers, the surrogate uses the *pre*-update
-    :math:`\pmb{\lambda}_t, \mathbf{p}_t`, so the multipliers it applies do not
-    depend on the constraint estimate they multiply. After the dual step the
+    with the multipliers clamped to ``dual_range``. Unlike the other dual optimizers,
+    the surrogate uses the *pre*-update :math:`y_k, p_k`, so the multipliers it applies
+    do not depend on the constraint estimate they multiply. After the dual step the
     penalties are updated according to ``penalty_update``, with :math:`\kappa` =
     ``kappa``, and clamped to ``penalty_range``:
 
-    * ``const``: :math:`\mathbf{p}_{t+1} = \mathbf{p}_t`
-    * ``dimin``: :math:`\mathbf{p}_{t+1} = \kappa \mathbf{p}_t`
-    * ``dimin_adapt``: :math:`\mathbf{p}_{t+1} = \kappa \mathbf{p}_t + (1 - \kappa) \mathbf{p}_t / \varphi'(\mathbf{c}_t)`
-    * ``alm``: :math:`\mathbf{p}_{t+1} = \rho \pmb{\lambda}_{t+1}`, with :math:`\rho` = ``rho``
+    * ``const``: :math:`p_{k+1} = p_k`
+    * ``dimin``: :math:`p_{k+1} = \kappa p_k`
+    * ``dimin_adapt``: :math:`p_{k+1} = \kappa p_k + (1 - \kappa) p_k / \varphi'(\bar g(x_k))`
+    * ``alm``: :math:`p_{k+1} = \rho y_{k+1}`, with :math:`\rho` = ``rho``
 
-    Wrapping the primal optimizer in :class:`~.moreau.MoreauEnvelope` (or
-    :class:`~.moreau.MoreauHook`) gives the smoothed method, SPBM.
+    Optionally, wrapping the primal optimizer in :class:`~.moreau.MoreauEnvelope` (or
+    :class:`~.moreau.MoreauHook`) adds a proximal term that pulls :math:`x` towards a
+    running average of past iterates.
 
     .. note::
 
-        Natively, this method only supports inequality constraints (see reference). However, it is easy to transform one into the other:
-
-        .. math::
-            g(x) = |h(x)| \leq 0
-
-        We suggest using a small tolerance parameter on the right-hand side instead of 0.
+        This method supports inequality constraints only (see reference). Write an
+        equality constraint :math:`\bar g_i(x) = 0` as
+        :math:`|\bar g_i(x)| - \varepsilon \le 0` with a small tolerance
+        :math:`\varepsilon > 0`.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
@@ -514,7 +514,7 @@ PBM.__doc__ = r"""
     :type penalty_annealing: bool
     :param epoch_length: `len(train_loader)`; required when either annealing option is enabled.
     :type epoch_length: int
-    :param rho: Penalty multiplier for ``penalty_update='alm'`` (ignored otherwise; defaults to 2.0 with a warning), which sets :math:`\mathbf{p}_{t+1} = \rho \pmb{\lambda}_{t+1}`. Together with ``pbf='augmented_lagrangian'``, the surrogate term is the HPR term of :class:`~.alm.ALM` with ``penalty = 1 / rho``, and the dual update is ALM's with ``lr = (1 - gamma) / rho``. The methods still differ in that PBM's surrogate uses the pre-update :math:`\pmb{\lambda}_t` (ALM: :math:`\pmb{\lambda}_{t+1}`), the first step uses ``init_penalties`` rather than :math:`\rho \pmb{\lambda}_0`, and the penalties are clamped to ``penalty_range``, which must be widened for :math:`\mathbf{p} = \rho \pmb{\lambda}` to hold.
+    :param rho: Penalty multiplier for ``penalty_update='alm'`` (ignored otherwise; defaults to 2.0 with a warning), which sets :math:`p_{k+1} = \rho y_{k+1}`. Together with ``pbf='augmented_lagrangian'``, the surrogate term is the HPR term of :class:`~.alm.ALM` with ``penalty = 1 / rho``, and the dual update is ALM's with ``lr = (1 - gamma) / rho``. The methods still differ in that PBM's surrogate uses the pre-update :math:`y_k` (ALM: :math:`y_{k+1}`), the first step uses ``init_penalties`` rather than :math:`\rho y_0`, and the penalties are clamped to ``penalty_range``, which must be widened for :math:`p = \rho y` to hold.
     :type rho: float
     :param device: Device for the dual and penalty variables. Defaults to that of ``init_duals`` if it is a tensor, else torch's default.
     :type device: torch.device, optional

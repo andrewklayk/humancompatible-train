@@ -82,7 +82,7 @@ class nuPI(DualOptimizer):
 
         :param m: Size of group (number of dual variables to add)
         :type m: int
-        :param nu: Error-buffer decay of the PI controller.
+        :param nu: Decay of the error buffer.
         :type nu: float
         :param ki: Integral gain.
         :type ki: float
@@ -161,44 +161,43 @@ def _update_duals(
 
 
 nuPI.__doc__ = r"""
-    A Dual Optimizer that updates the dual variables with a proportional-integral
-    (PI) controller on the constraint violation, which damps the oscillation and
-    overshoot of plain dual gradient ascent. Creates and updates dual variables.
+    Dual optimizer that updates the multipliers with a proportional-integral (PI)
+    controller on the constraint violation, which damps the oscillation and overshoot
+    of plain dual gradient ascent. Creates and updates dual variables.
     Reference: https://doi.org/10.48550/arXiv.2406.04558
 
-    With error :math:`\mathbf{c}_t`, error buffer :math:`\pmb{\xi}_t`, integral gain
-    :math:`\kappa_i` (``ki``), proportional gain :math:`\kappa_p` (``kp``) and buffer
-    decay :math:`\nu` (``nu``), the first step applies (Lemma 2, eq. 15a)
+    With integral gain :math:`\kappa_i` (``ki``), proportional gain :math:`\kappa_p`
+    (``kp``) and decay :math:`\nu` (``nu``) of the error buffer :math:`\beta`, every
+    step after the first applies (Lemma 2, eq. 15c)
 
     .. math::
-        \pmb{\lambda}_{1} \leftarrow \pmb{\lambda}_0 + \kappa_i \mathbf{c}_0 + \kappa_p \pmb{\xi}_0
+        y_{k+1} & \leftarrow y_k + \kappa_i \bar g(x_k) + \kappa_p (1 - \nu) \big( \bar g(x_k) - \beta_{k-1} \big)
 
-    with :math:`\pmb{\xi}_0 = \mathbf{0}` (so the first step is
-    :math:`\pmb{\lambda}_0 + \kappa_i \mathbf{c}_0`), and leaves the buffer
-    unchanged, :math:`\pmb{\xi}_1 = \pmb{\xi}_0`: :math:`\mathbf{c}_0` never enters
-    it. Every later step applies the general recursion (Lemma 2, eq. 15c)
+        \beta_k & \leftarrow \nu \beta_{k-1} + (1 - \nu) \bar g(x_k)
 
-    .. math::
-        \pmb{\lambda}_{t+1} & \leftarrow \pmb{\lambda}_t + \left( \kappa_i + \kappa_p (1 - \nu) \right) \mathbf{c}_t - \kappa_p (1 - \nu) \pmb{\xi}_t
+        \bar{\mathcal{L}}_{k+1} & \leftarrow \bar f(x_k) + y_{k+1}^\top \bar g(x_k)
 
-        \pmb{\xi}_{t+1} & \leftarrow \nu \pmb{\xi}_t + (1 - \nu) \mathbf{c}_t
-
-        \mathcal{L}_{t+1} & \leftarrow f_t(\theta_{t}) + \pmb{\lambda}_{t+1}^T \mathbf{c}_t(\theta_{t})
-
-    Note that :math:`\kappa_p = 0` (for any :math:`\nu`) recovers plain dual gradient
+    The first step (Lemma 2, eq. 15a) is plain dual ascent,
+    :math:`y_1 \leftarrow y_0 + \kappa_i \bar g(x_0)`, and leaves the buffer at
+    :math:`\beta_0 = 0`: :math:`\bar g(x_0)` never enters it. The multipliers are
+    clamped to ``dual_range``, whose lower bound is raised to 0 for inequality groups.
+    With :math:`\kappa_p = 0` (for any :math:`\nu`), every step is plain dual gradient
     ascent with step size :math:`\kappa_i`.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
-    :param nu: Error-buffer decay of the PI controller.
+    :param nu: Decay :math:`\nu` of the error buffer. The reference recommends 0 for
+        deterministic constraints and 0.99 (the default) for stochastic ones.
     :type nu: float
     :param init_duals: Initial values for the new dual variables. Defaults to 0 for all.
     :type init_duals: float | Tensor
     :param dual_range: Safeguarding range for dual variables; they will be ``clamp``-ed to this range. Defaults to ``(-100, 100)``.
     :type dual_range: Tuple[float, float]
-    :param ki: Integral gain ("step size").
+    :param ki: Integral gain :math:`\kappa_i` ("step size"). The reference suggests 0.1
+        (the default) as a starting value.
     :type ki: float
-    :param kp: Proportional gain ("damping"), recommended > 1.
+    :param kp: Proportional gain :math:`\kappa_p` ("damping"). The reference suggests 1
+        (the default) as a starting value.
     :type kp: float
     :param is_ineq: Whether to treat the constraints as equality or inequality. If ``True``, dual variables will be decreased on strict satisfaction and lower-bounded by `max(dual_range[0], 0)`.
     :type is_ineq: bool

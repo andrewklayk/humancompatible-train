@@ -4,28 +4,27 @@ Shared machinery for the dual optimizers.
 Every algorithm in this module solves the same problem template
 
 .. math::
-    \\min_{\\theta} \\; \\mathbb{E}[f(\\theta, \\xi)]
-    \\quad \\text{s.t.} \\quad \\mathbb{E}[c(\\theta, \\zeta)] \\le 0,
+    \\min_{x} \\; \\mathbb{E}[f(x, \\xi)]
+    \\quad \\text{s.t.} \\quad \\mathbb{E}[g(x, \\zeta)] \\le 0,
 
-by forming a scalar surrogate whose gradient with respect to :math:`\\theta` costs
+by forming a scalar surrogate whose gradient with respect to the weights :math:`x` costs
 a single backward pass, and driving dual variables (multipliers, and for some
 methods penalties) from constraint *values* alone. What distinguishes the methods
 is essentially one component: the map that updates those dual variables.
 
 The constraints are organised into *constraint groups*: blocks of constraints
 that share hyperparameters, such as the dual step size, the dual range, and
-whether they are inequalities (``is_ineq=True``, :math:`\\mathbb{E}[c] \\le 0`)
-or equalities (:math:`\\mathbb{E}[c] = 0`). The constructor creates the first
+whether they are inequalities (``is_ineq=True``, :math:`\\mathbb{E}[g] \\le 0`)
+or equalities (:math:`\\mathbb{E}[g] = 0`). The constructor creates the first
 group and ``add_constraint_group`` adds more. Each group has one dual variable
 per constraint and a name (``group0``, ``group1``, ... unless given); constraint
 values are matched to groups by registration order or by name (see
 :class:`DualOptimizer`).
 
-In the subclasses' docstrings, :math:`f_t(\\theta_t)` and
-:math:`\\mathbf{c}_t(\\theta_t)` are the minibatch estimates of the objective and
-the constraint vector at step :math:`t`, evaluated at the primal iterate
-:math:`\\theta_t`; :math:`\\pmb{\\lambda}_t` are the dual variables and
-:math:`\\mathcal{L}_t` the surrogate.
+In the subclasses' docstrings, :math:`\\bar f(x_k)` and :math:`\\bar g(x_k)` are the
+minibatch estimates of the objective and the constraint vector at step :math:`k`,
+evaluated at the primal iterate :math:`x_k`; :math:`y_k` are the dual variables and
+:math:`\\bar{\\mathcal{L}}_k` the surrogate.
 
 :class:`DualOptimizer` factors out everything else -- constraint-group
 bookkeeping, input validation, dual clamping, the three public entry points
@@ -116,7 +115,7 @@ class DualOptimizer(Optimizer, abc.ABC):
     :param process_group: Distributed process group. When set, constraint values
         are averaged across workers before each dual update, so replicas keep
         identical multipliers. The surrogate still uses the *local* constraint
-        tensor, so autograd flows through :math:`\\partial c / \\partial \\theta`.
+        tensor, so autograd flows through :math:`\\partial \\bar g / \\partial x`.
     """
 
     def __init__(
@@ -413,7 +412,7 @@ class DualOptimizer(Optimizer, abc.ABC):
             optimizer.step()
 
         The surrogate is formed with the **post**-update multipliers:
-        (:math:`\\mathcal{L}_{t+1} = f_t + \\pmb{\\lambda}_{t+1}^T \\mathbf{c}_t`).
+        (:math:`\\bar{\\mathcal{L}}_{k+1} = \\bar f(x_k) + y_{k+1}^\\top \\bar g(x_k)`).
         :class:`~.pbm.PBM` is the exception: it overrides
         ``_snapshot`` to take a pre-update copy.
 
