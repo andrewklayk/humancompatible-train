@@ -11,21 +11,21 @@ class ProportionalBatchSampler(Sampler[list[int]]):
     data (stratified sampling). It yields whole batches (lists of indices), so pass it to
     ``DataLoader(batch_sampler=...)``, not ``sampler=``.
 
-    With group sizes ``size_g``, total ``T`` and batch size ``B``, group ``g`` contributes
-    ``n_g ≈ B * size_g / T`` samples to every batch, with ``sum n_g = B`` and ``n_g >= 1`` so no group
+    With group sizes ``size_q``, total ``T`` and batch size ``B``, group ``q`` contributes
+    ``n_q ≈ B * size_q / T`` samples to every batch, with ``sum n_q = B`` and ``n_q >= 1`` so no group
     vanishes from a batch. Slots are allocated greedily to minimise the epoch length (Adams' apportionment
     method). Batches are shuffled, so samples of one group are NOT contiguous.
 
-    An epoch lasts ``max_g ceil(size_g / n_g)`` batches (close to ``T // B``), so every sample is seen at
+    An epoch lasts ``max_q ceil(size_q / n_q)`` batches (close to ``T // B``), so every sample is seen at
     least once; groups that run out are re-shuffled, so samples of oversampled (small) groups repeat within
     an epoch. Unlike :class:`BalancedBatchSampler`, a sample can occasionally appear twice in the same
     batch, where one shuffle of its group ends and the next begins.
 
     Rounding makes the batch slightly mis-represent groups; the ``group_weights`` property
-    (``B * size_g / (T * n_g)``, close to 1) corrects for it when passed, indexed per sample, as the
+    (``B * size_q / (T * n_q)``, close to 1) corrects for it when passed, indexed per sample, as the
     per-element ``weight`` of a mean-reduced loss.
 
-    :param group_onehot: Tensor of one-hot-encoded group memberships of shape ``(N, S)``; every sample must
+    :param group_onehot: Tensor of one-hot-encoded group memberships of shape ``(N, K)``; every sample must
         belong to exactly one group (each row has exactly one 1). Defaults to ``None``.
     :type group_onehot: torch.Tensor
     :param group_indices: Index list for each group; the lists must be disjoint and together cover every
@@ -86,7 +86,7 @@ class ProportionalBatchSampler(Sampler[list[int]]):
 
     @property
     def group_weights(self) -> torch.Tensor:
-        """Per-group weight (true share / batch share), shape ``(S,)``, correcting the rounding in the
+        """Per-group weight (true share / batch share), shape ``(K,)``, correcting the rounding in the
         batch composition. Index it per sample (``group_weights[group_id]``) and pass the result as the
         per-element ``weight`` of a mean-reduced loss."""
         share = self.batch_size * self._group_sizes / self._group_sizes.sum()

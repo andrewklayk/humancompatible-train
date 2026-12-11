@@ -37,32 +37,32 @@ class BalancedBatchSampler(Sampler[list[int]]):
     encoding or by index lists. It yields whole batches (lists of indices), so pass it to
     ``DataLoader(batch_sampler=...)``, not ``sampler=``.
 
-    With ``S`` groups and batch size ``B``, each batch holds ``B // S`` samples of each group, in random order (the
+    With ``K`` groups and batch size ``B``, each batch holds ``B // K`` samples of each group, in random order (the
     whole batch is shuffled, so samples of one group are NOT contiguous).
 
     Groups listed in ``extend_groups`` are oversampled: their samples are reused across batches so that the epoch is
     as long as the largest group allows, instead of ending when the smallest group is exhausted. A group that is not
     extended still binds the epoch length. With ``n = B // S`` samples per group per batch, the number of batches is
-    ``min_g(target_g) // n``, where ``target_g`` is the size of the largest group if group ``g`` is extended and the
-    size of group ``g`` itself otherwise.
+    ``min_q(target_q) // n``, where ``target_q`` is the size of the largest group if group ``q`` is extended and the
+    size of group ``q`` itself otherwise.
 
     Oversampling reuses a group's samples evenly: over one epoch, each sample of an extended group is drawn either
     ``floor`` or ``ceil`` of the per-sample average, and no sample is ever repeated within a single batch.
 
     Because every batch draws the same number of samples per group regardless of true group size, the batch loss
     over-represents small groups relative to their population share. The ``group_weights`` property gives the
-    inverse-propensity per-group weight (``S * group_size / total_size``) that corrects for this: passing it, indexed
+    inverse-propensity per-group weight (``K * group_size / total_size``) that corrects for this: passing it, indexed
     per sample, as the per-element ``weight`` of a mean-reduced loss (e.g. ``BCEWithLogitsLoss``; not
     ``CrossEntropyLoss``, whose ``weight`` is per-class) recovers an unbiased estimate of the population loss.
 
-    :param group_onehot: One-hot group memberships of shape ``(n_samples, S)``; every sample must belong to exactly
+    :param group_onehot: One-hot group memberships of shape ``(n_samples, K)``; every sample must belong to exactly
         one group (each row has exactly one 1). Defaults to ``None``.
     :type group_onehot: torch.Tensor
     :param group_indices: Index list for each group; the lists must be disjoint and together cover every sample.
         Defaults to ``None``. Exactly one of ``group_onehot`` and ``group_indices`` must be given.
     :type group_indices: Sequence[Sequence[int]]
-    :param batch_size: Number of samples per batch (``B``). Must be divisible by ``S``, and every group must have at
-        least ``B // S`` samples; otherwise ``ValueError`` is raised. Defaults to 1.
+    :param batch_size: Number of samples per batch (``B``). Must be divisible by ``K``, and every group must have at
+        least ``B // K`` samples; otherwise ``ValueError`` is raised. Defaults to 1.
     :type batch_size: int
     :param drop_last: If ``True``, drop the last incomplete batch. Supports only ``True`` for now. Defaults to ``True``.
     :type drop_last: bool
@@ -175,9 +175,9 @@ class BalancedBatchSampler(Sampler[list[int]]):
     @property
     def group_weights(self) -> torch.Tensor:
         """Inverse-propensity per-group weight (n_groups * population proportion), shape
-        ``(S,)``, correcting for this sampler's equal per-batch group representation.
+        ``(K,)``, correcting for this sampler's equal per-batch group representation.
         Index it per sample (``group_weights[group_id]``) and pass the result as the
-        per-element ``weight`` of a mean-reduced loss; passing the ``(S,)`` tensor itself
+        per-element ``weight`` of a mean-reduced loss; passing the ``(K,)`` tensor itself
         to e.g. ``CrossEntropyLoss(weight=...)`` would weight classes, not groups."""
         sizes = torch.tensor(self._group_sizes, dtype=torch.float32)
         return self._n_groups * sizes / sizes.sum()

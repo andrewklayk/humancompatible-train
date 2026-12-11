@@ -5,9 +5,6 @@ from torch import Tensor
 
 from .base import DualOptimizer
 
-# cite: Stochastic Smoothed Primal-Dual Algorithms for Nonconvex Optimization with Linear Inequality Constraints
-# https://arxiv.org/pdf/2504.07607
-
 AUGMENTATIONS = ("hpr", None)
 
 
@@ -256,49 +253,53 @@ def _update_duals(
 
 
 ALM.__doc__ = r"""
-    A Dual Optimizer that works on the dual maximization tasks according to the (Augmented) Lagrangian rule. Creates and updates dual variables. Reference: https://doi.org/10.48550/arXiv.2504.07607
+    Dual optimizer for the (augmented) Lagrangian method: gradient ascent on the
+    multipliers, alternating with the primal optimizer's descent on the weights.
+    Creates and updates dual variables. References: Hestenes (1969),
+    https://doi.org/10.1007/BF00927673; Powell (1969); Rockafellar (1973),
+    https://doi.org/10.1007/BF01580138.
 
-    By default (``augmentation=None``, ``penalty=0``), this is dual ascent on the
-    plain Lagrangian:
-
-    .. math::
-
-        \mathcal{L}_{t+1} & \leftarrow f_t(\theta_{t}) + \pmb{\lambda}_{t+1}^T \mathbf{c}_t(\theta_{t})
-
-        \pmb{\lambda}_{t+1} & \leftarrow \pmb{\lambda}_t + \gamma \mathbf{c}_t(\theta_{t})
-
-    where :math:`\gamma` is ``lr``. Setting ``penalty > 0`` augments the Lagrangian with the
-    Hestenes--Powell--Rockafellar (HPR) expression, one per group,
+    By default (``augmentation=None``, ``penalty=0``), this is projected dual ascent on
+    the sampled Lagrangian:
 
     .. math::
 
-        \mathcal{L}_{t+1} \leftarrow f_t(\theta_t) + \frac{1}{2\rho} \left[
-            \big\| \big[ \pmb{\lambda}_{t+1} + \rho \, \mathbf{c}_t(\theta_t) \big]_+ \big\|^2_2
-            - \| \pmb{\lambda}_{t+1} \|^2_2 \right]
+        y_{k+1} & \leftarrow \big[ y_k + \eta_\text{dual}\, \bar g(x_k) \big]_+
 
-        \pmb{\lambda}_{t+1} \leftarrow \left( 1 - \tfrac{\gamma}{\rho} \right) \pmb{\lambda}_t
-            + \tfrac{\gamma}{\rho} \big[ \pmb{\lambda}_t + \rho \, \mathbf{c}_t(\theta_t) \big]_+
+        \bar{\mathcal{L}}_{k+1} & \leftarrow \bar f(x_k) + y_{k+1}^\top \bar g(x_k)
+
+    where :math:`\eta_\text{dual}` is ``lr``. The projection :math:`[\,\cdot\,]_+` is the
+    clamp to ``dual_range``, whose lower bound is raised to 0 for inequality groups;
+    equality groups are only clamped to ``dual_range``. Setting ``penalty > 0`` augments
+    the Lagrangian with the Hestenes--Powell--Rockafellar (HPR) expression, one per group,
+
+    .. math::
+
+        y_{k+1} \leftarrow \left( 1 - \tfrac{\eta_\text{dual}}{\rho} \right) y_k
+            + \tfrac{\eta_\text{dual}}{\rho} \big[ y_k + \rho \, \bar g(x_k) \big]_+
+
+        \bar{\mathcal{L}}_{k+1} \leftarrow \bar f(x_k) + \frac{1}{2\rho} \left[
+            \big\| \big[ y_{k+1} + \rho \, \bar g(x_k) \big]_+ \big\|^2_2
+            - \| y_{k+1} \|^2_2 \right]
 
     for inequality groups, where :math:`\rho` is ``penalty``; the dual update is
-    gradient ascent on the surrogate. Writing :math:`\sigma = \pmb{\lambda} + \rho
-    \mathbf{c}` for the trial multiplier, the weight the surrogate puts on
-    :math:`\partial \mathbf{c} / \partial \theta` is :math:`\max(0, \sigma)`, so a
-    multiplier stops pulling on the primal step once :math:`\sigma \le 0`. Consequences:
+    gradient ascent on the surrogate. Writing :math:`\sigma = y + \rho \bar g` for the
+    trial multiplier, the weight the surrogate puts on :math:`\partial \bar g / \partial x`
+    is :math:`\max(0, \sigma)`, so a multiplier stops pulling on the primal step once
+    :math:`\sigma \le 0`. Consequences:
 
-    * For **equality groups** (multipliers :math:`\pmb{\mu}`, constraints
-      :math:`\mathbf{h} = 0`) HPR coincides with the classical augmented Lagrangian,
-      since :math:`\frac{1}{2\rho}(\|\pmb{\mu} + \rho \mathbf{h}\|^2 - \|\pmb{\mu}\|^2)
-      = \pmb{\mu}^T \mathbf{h} + \frac{\rho}{2}\|\mathbf{h}\|^2` identically: the
-      quadratic penalty is still added, and the dual update is the plain
-      :math:`\pmb{\mu}_{t+1} = \pmb{\mu}_t + \gamma \mathbf{h}_t`.
-    * At ``lr == penalty`` the dual update is
-      :math:`\pmb{\lambda}_{t+1} = [\pmb{\lambda}_t + \rho \mathbf{c}_t]_+`.
+    * For **equality groups** HPR coincides with the classical augmented Lagrangian,
+      since :math:`\frac{1}{2\rho}(\|y + \rho \bar g\|^2 - \|y\|^2)
+      = y^\top \bar g + \frac{\rho}{2}\|\bar g\|^2` identically: the quadratic penalty
+      is still added, and the dual update is the plain
+      :math:`y_{k+1} = y_k + \eta_\text{dual}\, \bar g(x_k)`.
+    * At ``lr == penalty`` the dual update is :math:`y_{k+1} = [y_k + \rho \bar g(x_k)]_+`.
       ``restart=True`` is less necessary under HPR, since an inactive multiplier
       stops influencing the primal step while still nonzero.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
-    :param lr: Dual variable update rate.
+    :param lr: Dual step size :math:`\eta_\text{dual}`.
     :type lr: float
     :param init_duals: Initial values for the new dual variables. Defaults to 0 for all.
     :type init_duals: float | Tensor
@@ -333,9 +334,9 @@ ALM.__doc__ = r"""
         The HPR term also exists in this package as
         :func:`~humancompatible.train.dual_optim.barrier.augmented_lagrangian`, which
         :class:`~.pbm.PBM` reproduces with ``pbf="augmented_lagrangian"`` and
-        per-coordinate penalties :math:`p = \lambda / \rho`, i.e.
+        per-coordinate penalties :math:`p = y / \rho`, i.e.
         ``PBM(penalty_update="alm", rho=1/penalty)`` (the surrogate term only;
         see PBM's ``rho`` for how the two methods still differ). That parametrisation is not
-        reused here because it divides by :math:`\lambda` and so breaks at
-        :math:`\lambda = 0`.
+        reused here because it divides by :math:`y` and so breaks at
+        :math:`y = 0`.
     """

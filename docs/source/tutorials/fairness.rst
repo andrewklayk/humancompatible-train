@@ -81,8 +81,8 @@ dual optimizer with ``is_ineq=True``: a constraint is satisfied when its value i
 - **bound** (:math:`\varepsilon`) is subtracted from every gap, so ``bound=0.05``
   allows each gap to be at most 0.05.
 - **Absent groups**: if a group has no samples in the batch (for ``equal_opportunity``
-  and ``fpr_parity``, no samples with the relevant label), every gap involving it is 0.
-  This means "no evidence" rather than a spurious violation, and it reads as satisfied.
+  and ``fpr_parity``, no samples with the relevant label), every gap involving it is 0,
+  with no bound subtracted: no evidence, rather than a spurious violation or satisfaction.
 
 Example
 ~~~~~~~

@@ -116,11 +116,11 @@ class iALM(DualOptimizer):
         :type m: int
         :param sigma: Multiplier for increasing `penalty`
         :type sigma: float
-        :param gamma: Numerator of the step-size cap :math:`\\gamma / \\|\\mathbf{c}\\|`.
+        :param gamma: Numerator of the step-size cap :math:`\\gamma / \\|\\bar g(x_k)\\|`.
         :type gamma: float
         :param init_duals: Initial values for the new dual variables. Defaults to 0 (not inherited from the optimizer).
         :type init_duals: Tensor
-        :param penalty: Initial penalty :math:`\\rho_0`: the coefficient of the quadratic penalty term and a cap on the dual step size. Multiplied by ``sigma`` after every dual update.
+        :param penalty: Initial penalty :math:`\\beta_0`: the coefficient of the quadratic penalty term and a cap on the dual step size. Multiplied by ``sigma`` after every dual update.
         :type penalty: float
         :param momentum: Momentum for dual variable updates
         :type momentum: float
@@ -217,44 +217,46 @@ def _update_duals(
 
 iALM.__doc__ = (
     r"""
-    A Dual Optimizer that works on the dual maximization tasks according to the Augmented Lagrangian rule, with adaptive stepsize based on https://doi.org/10.1007/s10589-023-00521-z, Algorithm 1. Creates and updates dual variables.
+    Dual optimizer for the stochastic inexact augmented Lagrangian method (Stoc-iALM),
+    with the adaptive dual step size of Algorithm 1 in Li et al. (2022),
+    https://arxiv.org/abs/2212.09513. Creates and updates dual variables.
 
     .. math::
 
-        \pmb{\lambda}_{t+1} & \leftarrow \pmb{\lambda}_t + \min\left\{ \rho_t, \frac{\gamma}{\|\mathbf{c}_t(\theta_t)\|} \right\} \mathbf{c}_t(\theta_{t})
+        y_{k+1} & \leftarrow y_k + \min\left\{ \beta_k, \frac{\gamma}{\|\bar g(x_k)\|} \right\} \bar g(x_k)
 
-        \rho_{t+1} & \leftarrow \sigma \rho_t
+        \beta_{k+1} & \leftarrow \sigma \beta_k
 
-        \mathcal{L}_{t+1} & \leftarrow f_t(\theta_{t}) + \pmb{\lambda}_{t+1}^T \mathbf{c}_t(\theta_{t}) + \frac{\rho_{t+1}}{2} \| \mathbf{c}_t(\theta_{t}) \|^2_2
+        \bar{\mathcal{L}}_{k+1} & \leftarrow \bar f(x_k) + y_{k+1}^\top \bar g(x_k) + \frac{\beta_{k+1}}{2} \| \bar g(x_k) \|^2_2
 
-    Each group's :math:`\rho` is multiplied by its :math:`\sigma` right after its
-    dual step and before the surrogate is built, giving the geometric penalty
+    Each group's penalty :math:`\beta` is multiplied by its :math:`\sigma` right after
+    its dual step and before the surrogate is built, giving the geometric penalty
     schedule of the inexact ALM with the multiplier and penalty paired as in
     Algorithm 1.
 
     For constraint groups registered with ``is_ineq=True`` the slack reformulation
-    :math:`\mathbf{c}(\theta) + \mathbf{s} = 0,\ \mathbf{s} \ge 0` of the paper is
-    used with the slack minimised out in closed form, i.e. :math:`\mathbf{c}` is
-    replaced by :math:`\tilde{\mathbf{c}} = \max(\mathbf{c}, -\pmb{\lambda}/\rho)`
-    in both the dual step (with :math:`\pmb{\lambda}_t, \rho_t`) and the surrogate
-    (with :math:`\pmb{\lambda}_{t+1}, \rho_{t+1}`). The surrogate term becomes the HPR
-    form :math:`\frac{1}{2\rho}(\|[\pmb{\lambda} + \rho \mathbf{c}]_+\|^2_2 - \|\pmb{\lambda}\|^2_2)`,
-    and since the step size never exceeds :math:`\rho_t` the duals stay non-negative
-    without projection (absent momentum; they are clamped regardless). With stochastic constraints :math:`\tilde{\mathbf{c}}` is a
-    nonlinear function of the estimate, which biases the duals upward (Jensen).
-    Note that :math:`\rho` is simultaneously the quadratic coefficient and the dual
-    step size, so unlike :class:`~.alm.ALM` this method cannot be reduced to a pure
-    Lagrangian by setting its penalty to zero.
+    :math:`\bar g(x) + s = 0,\ s \ge 0` of the paper is used with the slack minimised
+    out in closed form, i.e. :math:`\bar g` is replaced by
+    :math:`\tilde g = \max(\bar g, -y/\beta)` in both the dual step (with
+    :math:`y_k, \beta_k`) and the surrogate (with :math:`y_{k+1}, \beta_{k+1}`). The
+    surrogate term becomes the HPR form
+    :math:`\frac{1}{2\beta}(\|[y + \beta \bar g]_+\|^2_2 - \|y\|^2_2)`, and since the
+    step size never exceeds :math:`\beta_k` the duals stay non-negative without
+    projection (absent momentum; they are clamped regardless). With stochastic
+    constraints :math:`\tilde g` is a nonlinear function of the estimate, which biases
+    the duals upward (Jensen). Note that :math:`\beta` is simultaneously the quadratic
+    coefficient and the cap on the dual step size, so unlike :class:`~.alm.ALM` this
+    method cannot be reduced to a pure Lagrangian by setting its penalty to zero.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
     :param sigma: Multiplier for increasing `penalty`.
     :type sigma: float
-    :param gamma: Numerator of the step-size cap :math:`\gamma / \|\mathbf{c}_t\|`, the norm taken over the group's constraint vector.
+    :param gamma: Numerator of the step-size cap :math:`\gamma / \|\bar g(x_k)\|`, the norm taken over the group's constraint vector.
     :type gamma: float
     :param init_duals: Initial values for the new dual variables. Defaults to 0 for all.
     :type init_duals: float | Tensor
-    :param penalty: Initial penalty :math:`\rho_0`: the coefficient of the quadratic penalty term and a cap on the dual step size. Multiplied by ``sigma`` after every dual update.
+    :param penalty: Initial penalty :math:`\beta_0`: the coefficient of the quadratic penalty term and a cap on the dual step size. Multiplied by ``sigma`` after every dual update.
     :type penalty: float
     :param dual_range: Safeguarding range for dual variables; they will be ``clamp``-ed to this range. Defaults to ``(-100, 100)``.
     :type dual_range: Tuple[float, float]

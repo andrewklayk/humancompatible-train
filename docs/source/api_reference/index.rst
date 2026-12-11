@@ -10,7 +10,7 @@ The public API of ``humancompatible.train``, generated from the source docstring
       :link: dual_optimizers
       :link-type: doc
 
-      Lagrangian-based multiplier updates that pair with any PyTorch optimizer.
+      Primal-dual methods that pair with any PyTorch optimizer.
 
       .. card-footer::
 
