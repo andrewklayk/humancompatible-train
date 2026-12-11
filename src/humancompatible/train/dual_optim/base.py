@@ -53,17 +53,9 @@ Optional:
     what the augmented-Lagrangian recursions prescribe. :class:`~.pbm.PBM`
     overrides it to take a pre-update copy instead, so that the multipliers in the
     surrogate do not depend on the constraint estimate they multiply.
-``_should_update(group)``
-    Whether this step performs a dual update at all. Lets a method take several
-    primal steps per dual step.
 ``_post_update(group, c)``
     Side effects that must happen after the duals are updated *and clamped* --
     penalty updates, or a buffer whose recursion needs the previous value.
-``_end_of_step()``
-    Bookkeeping that must run once per call to :meth:`update` /
-    :meth:`update_forward`, after all groups -- including calls on which
-    ``_should_update`` skipped the dual update (e.g. PBM's step and epoch
-    counters). Not run by :meth:`forward`.
 
 The ordering inside :meth:`_walk` is deliberate and load-bearing: a buffer whose
 recursion needs the *previous* constraint estimate belongs in ``_post_update``
@@ -343,7 +335,7 @@ class DualOptimizer(Optimizer, abc.ABC):
 
             snapshot = self._snapshot(group)
 
-            if update and self._should_update(group):
+            if update:
                 with torch.no_grad():
                     self._dual_update(group, c_update)
                     clamp_(
@@ -357,9 +349,6 @@ class DualOptimizer(Optimizer, abc.ABC):
                 self._add_constraint_contributions(lagrangian, group, snapshot, c_local)
 
             offset += n
-
-        if update:
-            self._end_of_step()
 
         return lagrangian
 
@@ -493,13 +482,5 @@ class DualOptimizer(Optimizer, abc.ABC):
         """What the surrogate may use; by default the live (post-update) duals."""
         return group["params"][0]
 
-    def _should_update(self, group: dict[str, Any]) -> bool:
-        """Whether this step updates this group's dual variables."""
-        return True
-
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
         """Side effects to run after the duals are updated and clamped."""
-
-    def _end_of_step(self) -> None:
-        """Once-per-call bookkeeping in update / update_forward, after all groups,
-        whether or not any group's duals were updated."""

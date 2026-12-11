@@ -92,11 +92,8 @@ These methods have working defaults and can be overridden when a method needs th
 - ``_snapshot(group)``: the multipliers the Lagrangian uses. The default is the
   updated multipliers. ``PBM`` returns a copy taken before the update, so that the
   Lagrangian and the dual update do not share one noisy constraint estimate.
-- ``_should_update(group)``: return ``False`` to skip the group's dual update on the
-  current step.
 - ``_post_update(group, c)``: side effects after the multipliers are updated and
   clamped.
-- ``_end_of_step()``: bookkeeping once per step, after all groups are updated.
 - ``_extra_state()`` and ``_load_extra_state(state)``: optimizer-level settings to
   save and restore with ``state_dict``. ``ALM`` uses them for its penalty.
 

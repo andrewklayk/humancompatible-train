@@ -98,6 +98,8 @@ The library keeps the PyTorch workflow you already have and handles the multipli
       any number of groups, ready to pass to a dual optimizer.
 
    .. grid-item-card:: :octicon:`server;1.5em` Distributed-ready
+      :link: tutorials/ddp
+      :link-type: doc
 
       Pass a process group and constraint values are averaged across workers,
       so every replica keeps identical multipliers.

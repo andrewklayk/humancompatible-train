@@ -1,9 +1,8 @@
 """
 Tests for the shared DualOptimizer base class.
 
-Covers the behaviour introduced with the base class -- constraint-input
-normalization and validation, group names -- plus two defects
-that the per-class implementations shared and that centralising fixed.
+Covers constraint-input normalization and validation, group names, and
+per-group state (checkpointing, momentum buffers).
 """
 
 import unittest
@@ -23,7 +22,7 @@ def _all_optimizers(m=5, **kw):
         ALM(m=m, lr=0.1, **kw),
         iALM(m=m, penalty=1.0, sigma=1.0, gamma=1.0, **kw),
         nuPI(m=m, nu=0.5, ki=0.1, kp=1.0, **kw),
-        PBM(m=m, gamma_annealing=False, penalty_annealing=False, **kw),
+        PBM(m=m, **kw),
     ]
 
 
@@ -39,7 +38,7 @@ def _two_group(cls):
         opt = nuPI(m=2, nu=0.5, ki=0.1, kp=1.0)
         opt.add_constraint_group(m=3, nu=0.5, ki=0.1, kp=1.0, name="b")
     else:
-        opt = PBM(m=2, gamma_annealing=False, penalty_annealing=False)
+        opt = PBM(m=2)
         opt.add_constraint_group(m=3, name="b")
     opt.param_groups[0]["name"] = "a"
     return opt
@@ -53,7 +52,7 @@ def _one_group(cls, **kw):
         return iALM(m=1, penalty=1.0, sigma=1.0, gamma=1e6, **kw)
     if cls is nuPI:
         return nuPI(m=1, nu=0.0, ki=1.0, kp=0.0, **kw)
-    return PBM(m=1, gamma_annealing=False, penalty_annealing=False, **kw)
+    return PBM(m=1, **kw)
 
 
 class TestInheritance(unittest.TestCase):
@@ -155,17 +154,16 @@ class TestGatherConstraints(unittest.TestCase):
             opt.update({"a": torch.ones(2), "b": torch.ones(3), "c": torch.ones(1)})
 
     def test_scalar_constraint_is_promoted(self):
-        # ALM/iALM/nuPI promoted a 0-dim tensor; PBM did not and broke on one.
         for opt in _all_optimizers(m=1):
             lagrangian = opt.update_forward(LOSS, torch.tensor(0.25))
             self.assertEqual(lagrangian.shape, ())
             self.assertEqual(len(opt.duals), 1)
 
 
-class TestSharedDefectsFixed(unittest.TestCase):
+class TestGroupState(unittest.TestCase):
     def test_multi_group_state_dict_roundtrips(self):
-        # PyTorch numbers params globally across groups, so the old per-class
-        # `params[param_id]` lookup raised IndexError for any second group.
+        # PyTorch numbers params globally across groups, so the second group's
+        # state must not be looked up by its index within the group.
         for cls in (ALM, iALM, nuPI, PBM):
             src = _two_group(cls)
             src.update(torch.tensor([1.0, 2.0, 10.0, 20.0, 30.0]))
@@ -196,12 +194,11 @@ class TestSharedDefectsFixed(unittest.TestCase):
 
 
 class TestInequalityPenalty(unittest.TestCase):
-    """The quadratic penalty must act on [c]+ for inequality groups.
+    """Inequality groups get the HPR term, equality groups the plain quadratic.
 
-    Penalising the raw value of an inequality constraint also penalises being
-    strictly feasible, and is minimised by driving c to 0 -- it pulls feasible
-    iterates back onto the boundary. Only the quadratic term is affected; the
-    linear term and the dual update keep the raw values.
+    A raw quadratic on an inequality constraint also penalises being strictly
+    feasible and pulls feasible iterates back onto the boundary; HPR drops a
+    constraint's pull once ``y + rho*c <= 0``.
     """
 
     LOSS = torch.tensor(1.0)
@@ -214,13 +211,12 @@ class TestInequalityPenalty(unittest.TestCase):
         # loss + y.c + (rho/2)||c||^2 = 1 + 0.5*(-1+3) + 1.0*(1+9)
         self.assertAlmostEqual(got.item(), 1.0 + 1.0 + 10.0, places=6)
 
-    def test_inequality_group_uses_violations_only(self):
+    def test_inequality_group_uses_hpr(self):
         penalty = 2.0
         duals = 0.5
         opt = ALM(m=2, lr=0.1, penalty=penalty, init_duals=duals, is_ineq=True)
         got = opt.forward(self.LOSS, self.C)
-        # the satisfied constraint contributes 0 to the quadratic, not 1
-        # loss + (1/(2*rho))( || [y + rho*c]_+ ||^2 - ||y||^2 ) = 11.5
+        # loss + (1/(2*rho))( || [y + rho*c]_+ ||^2 - ||y||^2 ) = 11.4375
         duals = torch.ones(self.m)*duals
         constr_term = torch.relu(duals + penalty*self.C)
         self.assertAlmostEqual(
@@ -240,7 +236,7 @@ class TestInequalityPenalty(unittest.TestCase):
     def test_mixed_groups_are_treated_separately(self):
         opt = ALM(m=1, lr=0.1, penalty=2.0, init_duals=0.0, is_ineq=False)
         opt.add_constraint_group(m=1, lr=0.1, init_duals=0.0, is_ineq=True)
-        # duals are 0, so only the quadratic contributes: 1.0*((-2)^2 + [-3]+^2)
+        # duals are 0: equality gives (rho/2)(-2)^2 = 4, inequality [0 + rho*(-3)]_+ = 0
         got = opt.forward(self.LOSS, torch.tensor([-2.0, -3.0]))
         self.assertAlmostEqual(got.item(), 1.0 + 4.0, places=6)
 
@@ -248,7 +244,7 @@ class TestInequalityPenalty(unittest.TestCase):
         opt = ALM(m=1, lr=0.1, penalty=2.0, init_duals=0.5, is_ineq=True)
         c = torch.tensor([3.0], requires_grad=True)
         opt.forward(self.LOSS, c).backward()
-        # d/dc [ y*c + (rho/2)c^2 ] = 0.5 + 2*3
+        # HPR gradient [y + rho*c]_+ = 0.5 + 2*3
         self.assertAlmostEqual(c.grad.item(), 6.5, places=6)
 
 
@@ -284,7 +280,7 @@ class TestDistributedAvailableEverywhere(unittest.TestCase):
             (ALM, dict(lr=0.1)),
             (iALM, dict(penalty=1.0, sigma=1.0, gamma=1.0)),
             (nuPI, dict(nu=0.5, ki=0.1, kp=1.0)),
-            (PBM, dict(gamma_annealing=False, penalty_annealing=False)),
+            (PBM, dict()),
         ):
             opt = cls(m=3, process_group=sentinel, **kw)
             local = torch.tensor([1.0, 1.0, 1.0])
@@ -385,7 +381,7 @@ class TestConstraintAndDualInputs(unittest.TestCase):
         opt = ALM(m=2, init_duals=torch.zeros(2, dtype=torch.float64))
         self.assertEqual(opt.duals.dtype, torch.float64)
         loss, c = torch.tensor(1.0, dtype=torch.float64), torch.ones(2, dtype=torch.float64)
-        opt.update_forward(loss, c)  # used to fail on a Float/Double mismatch
+        opt.update_forward(loss, c)  # must not hit a Float/Double mismatch
         opt = ALM(m=2, init_duals=torch.zeros(2), device="meta")
         self.assertEqual(opt.duals.device.type, "meta")
 

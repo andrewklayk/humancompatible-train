@@ -67,7 +67,7 @@ class TestBalancedBatchSampler(unittest.TestCase):
         )
 
     def test_onehot_single_member_group(self):
-        # a one-member group must stay 1-d (np.argwhere(...).squeeze() made it 0-d)
+        # a one-member group must stay 1-d
         onehot = torch.tensor([[1, 0], [1, 0], [1, 0], [0, 1]])
         sampler = BalancedBatchSampler(group_onehot=onehot, batch_size=2)
         batches = list(sampler)

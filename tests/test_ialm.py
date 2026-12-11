@@ -52,7 +52,7 @@ class TestiALM(unittest.TestCase):
 
         self.assertTrue(torch.allclose(alm_combined.duals, alm_separate.duals))
 
-    # --- Fix 2: multi-group constraint slicing ---
+    # --- multi-group constraint slicing ---
 
     def test_multi_group_update_slices_correctly(self):
         alm = iALM(m=2, penalty=1.0, gamma=1e6, sigma=1.0, init_duals=torch.zeros(2))

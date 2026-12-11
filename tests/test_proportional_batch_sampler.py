@@ -34,7 +34,7 @@ class TestProportionalBatchSampler(unittest.TestCase):
         self.assertTrue(set(groups[1]) <= {i for b in batches for i in b})
 
     def test_epoch_length_minimised(self):
-        # income FL+CA SEX x MAR sizes: largest-remainder gave the 2033-group 1 slot -> 2033 batches
+        # income FL+CA SEX x MAR sizes: with 1 slot, the 2033-group alone would set 2033 batches
         sizes = [51398, 860, 7578, 1392, 31252, 41580, 2482, 11122, 2033, 27057]
         starts = [sum(sizes[:g]) for g in range(len(sizes))]
         groups = [range(s, s + n) for s, n in zip(starts, sizes)]
