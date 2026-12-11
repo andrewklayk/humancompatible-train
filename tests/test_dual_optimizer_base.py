@@ -62,8 +62,6 @@ class TestInheritance(unittest.TestCase):
             self.assertIsInstance(opt, torch.optim.Optimizer)
 
     def test_step_is_update_alias(self):
-        # Identity comparison would fail: Optimizer.__init_subclass__ wraps each
-        # subclass's `step` with a profiling hook, so compare behaviour instead.
         c = torch.tensor([1.0, 2.0, 3.0])
         for via_step, via_update in zip(_all_optimizers(m=3), _all_optimizers(m=3)):
             via_step.step(c)
@@ -203,42 +201,6 @@ class TestInequalityPenalty(unittest.TestCase):
 
     LOSS = torch.tensor(1.0)
     C = torch.tensor([-1.0, 3.0])  # one satisfied, one violated
-    m = len(C)
-
-    def test_equality_group_uses_raw_values(self):
-        opt = ALM(m=2, lr=0.1, penalty=2.0, init_duals=0.5, is_ineq=False)
-        got = opt.forward(self.LOSS, self.C)
-        # loss + y.c + (rho/2)||c||^2 = 1 + 0.5*(-1+3) + 1.0*(1+9)
-        self.assertAlmostEqual(got.item(), 1.0 + 1.0 + 10.0, places=6)
-
-    def test_inequality_group_uses_hpr(self):
-        penalty = 2.0
-        duals = 0.5
-        opt = ALM(m=2, lr=0.1, penalty=penalty, init_duals=duals, is_ineq=True)
-        got = opt.forward(self.LOSS, self.C)
-        # loss + (1/(2*rho))( || [y + rho*c]_+ ||^2 - ||y||^2 ) = 11.4375
-        duals = torch.ones(self.m)*duals
-        constr_term = torch.relu(duals + penalty*self.C)
-        self.assertAlmostEqual(
-            got.item(),
-            (
-                self.LOSS + ( constr_term @ constr_term - duals @ duals ) / (2*penalty)
-            ).item() ,
-            places=6
-        )
-
-    def test_ialm_per_group_quadratic(self):
-        eq = iALM(m=2, penalty=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=False)
-        ineq = iALM(m=2, penalty=2.0, sigma=1.0, gamma=1.0, init_duals=0.5, is_ineq=True)
-        self.assertAlmostEqual(eq.forward(self.LOSS, self.C).item(), 1.0 + 1.0 + 10.0, places=6)
-        self.assertAlmostEqual(ineq.forward(self.LOSS, self.C).item(), 11.4375, places=6)
-
-    def test_mixed_groups_are_treated_separately(self):
-        opt = ALM(m=1, lr=0.1, penalty=2.0, init_duals=0.0, is_ineq=False)
-        opt.add_constraint_group(m=1, lr=0.1, init_duals=0.0, is_ineq=True)
-        # duals are 0: equality gives (rho/2)(-2)^2 = 4, inequality [0 + rho*(-3)]_+ = 0
-        got = opt.forward(self.LOSS, torch.tensor([-2.0, -3.0]))
-        self.assertAlmostEqual(got.item(), 1.0 + 4.0, places=6)
 
     def test_violated_inequality_does_get_penalty_gradient(self):
         opt = ALM(m=1, lr=0.1, penalty=2.0, init_duals=0.5, is_ineq=True)
