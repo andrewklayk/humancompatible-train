@@ -293,9 +293,11 @@ ALM.__doc__ = r"""
       = y^\top \bar g + \frac{\rho}{2}\|\bar g\|^2` identically: the quadratic penalty
       is still added, and the dual update is the plain
       :math:`y_{k+1} = y_k + \eta_\text{dual}\, \bar g(x_k)`.
-    * At ``lr == penalty`` the dual update is :math:`y_{k+1} = [y_k + \rho \bar g(x_k)]_+`.
-      ``restart=True`` is less necessary under HPR, since an inactive multiplier
-      stops influencing the primal step while still nonzero.
+    * With ``lr == penalty``, the dual update becomes the classical augmented-Lagrangian
+      multiplier update :math:`y_{k+1} = [y_k + \rho \bar g(x_k)]_+`.
+    * ``restart=True``, which resets a multiplier to 0 as soon as its constraint is
+      strictly satisfied, is less needed with HPR: a multiplier stops affecting the
+      primal step once :math:`y + \rho \bar g \le 0`, even while it is still positive.
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
