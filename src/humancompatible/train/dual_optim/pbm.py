@@ -35,9 +35,6 @@ class PBM(DualOptimizer):
         penalty_range: Tuple[float, float] = (0.1, 1.0),
         device=None,
         primal_update_process_length=1,  # length of the primal update process - if =1, is the original algorithm,
-        gamma_annealing=False,
-        penalty_annealing=False,
-        epoch_length=None,  # required if gamma_annealing or penalty_annealing
         rho=None,  # only used if penalty_update == 'alm': p = rho * lambda (ALM's penalty is 1/rho); by default rho = 2.0
         process_group: Optional[dist.ProcessGroup] = None,
         name: Optional[str] = None,
@@ -52,47 +49,8 @@ class PBM(DualOptimizer):
         self.dual_range = dual_range
         self.penalty_range = penalty_range
         self.primal_update_process_length = primal_update_process_length
-        self.gamma_annealing = gamma_annealing
-        self.penalty_annealing = penalty_annealing
-        self.gamma0 = gamma
+        self.gamma = gamma
         self.inner_iter = 0  # modulo inner loop iters
-        self.epoch_iter = 0  # epoch iters (for gamma update only)
-        self.epoch_length = epoch_length
-        self.epoch_counter = 0
-
-        if (gamma_annealing or penalty_annealing) and epoch_length is None:
-            raise ValueError(
-                "For gamma / penalty annealing, 'epoch_length' must be set to len(train_loader)!"
-            )
-
-        # gamma schedule -> 1
-        if self.gamma_annealing:
-
-            def gamma_schedule(step_num, gamma0, k0=None):
-                # (1 - gamma_k) decays like 1/sqrt(k)  ->  gamma_k -> 1, never equals 1
-                # at k=0 returns gamma0; k0 sets how fast it climbs
-                if k0 is None:
-                    k0 = 1.0 / (1.0 - gamma0)  # makes gamma_0 == gamma0 exactly
-                return 1.0 - 1.0 / (step_num**0.5 + k0)
-
-            self.gamma_schedule = gamma_schedule
-
-        else:  # constant schedule - no change in gamma
-            self.gamma_schedule = lambda step_num, gamma0: gamma0  # constant
-
-        # K schedule for annealing penalty changes
-        if self.penalty_annealing:
-
-            def K_schedule(step_num, K0):
-                if K0 == 1:
-                    return 1.0  # constant
-
-                k0 = 1.0 / (1.0 - K0)
-                return 1.0 - 1.0 / (step_num**0.5 + k0)
-
-            self.K_schedule = K_schedule
-        else:  # constant schedule - no change in gamma
-            self.K_schedule = lambda step_num, K: K  # constant
 
         params, settings = self._make_group(
             m,
@@ -221,7 +179,6 @@ class PBM(DualOptimizer):
         init_duals: float | Tensor = None,
         init_penalties: float | Tensor = None,
         *,
-        momentum: float = None,
         primal_update_process_length: int = 1,
         rho: float = None,
         name: str = None,
@@ -231,7 +188,7 @@ class PBM(DualOptimizer):
 
         :param m: Number of constraints in this group (determines the number of dual variables to add)
         :type m: int
-        :param kappa: Penalty multiplier :math:`\\kappa` of the ``dimin`` and ``dimin_adapt`` penalty updates; ignored by ``const`` and ``alm``. If None, inherits from parent. For ``dimin_adapt``, values close to 1 correspond to high "momentum".
+        :param kappa: Penalty multiplier :math:`\\kappa` of the ``dimin`` and ``dimin_adapt`` penalty updates; ignored by ``const`` and ``alm``. If None, inherits from parent.
         :type kappa: float
         :param penalty_update: Penalty update strategy; must be one of `dimin`, `dimin_adapt`, `const`, `alm`. If None, inherits from parent.
         :type penalty_update: str
@@ -241,8 +198,6 @@ class PBM(DualOptimizer):
         :type init_duals: float | Tensor
         :param init_penalties: Initial values for the penalty variables in this group; must be > 0. Defaults to penalty upper bound for all.
         :type init_penalties: float | Tensor
-        :param momentum: Deprecated and ignored. The dual smoothing factor `gamma` is a property of the optimizer, not of a group.
-        :type momentum: float
         :param primal_update_process_length: Length of the primal update process for this group. If 1 (default), uses original algorithm variant.
         :type primal_update_process_length: int
         :param rho: Penalty multiplier for ``penalty_update='alm'`` (:math:`p = \\rho y`); ignored otherwise. If None, inherits from parent, except when ``penalty_update='alm'`` is passed explicitly, which falls back to 2.0.
@@ -254,14 +209,6 @@ class PBM(DualOptimizer):
             The dual and penalty safeguarding ranges are properties of the
             optimizer and are shared by every group.
         """
-        if momentum is not None:
-            warnings.warn(
-                "PBM.add_constraint_group(momentum=...) is ignored and will be "
-                "removed; the dual smoothing factor gamma is set on the optimizer.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-
         params, settings = self._make_group(
             m,
             kappa,
@@ -301,12 +248,11 @@ class PBM(DualOptimizer):
 
     def _dual_update(self, group: dict[str, Any], c: Tensor) -> None:
         duals, penalties = group["params"][0], group["params"][1]
-        gamma = self.gamma_schedule(self.epoch_counter, self.gamma0)
         _update_duals(
             duals,
             c.div(penalties),
             penalty_barrier_funcs[group["pbf"]]["d"],
-            gamma,
+            self.gamma,
         )
 
     def _post_update(self, group: dict[str, Any], c: Tensor) -> None:
@@ -315,10 +261,9 @@ class PBM(DualOptimizer):
         # Computed against the pre-update penalties, which _update_penalties then
         # overwrites in place.
         cdivp = c.div(penalties)
-        p_mult = self.K_schedule(self.epoch_counter, group["p_mult"])
         penalty_updates[group["penalty_update"]](
             penalties,
-            p_mult,
+            group["p_mult"],
             duals,
             penalty_barrier_funcs[pbf]["d"](c),
             cdivp,
@@ -336,33 +281,19 @@ class PBM(DualOptimizer):
     def _end_of_step(self) -> None:
         self.inner_iter = (self.inner_iter + 1) % self.primal_update_process_length
 
-        # keep track of the epoch counter only in the case of gamma annealing
-        if self.gamma_annealing:
-            self.epoch_iter += 1
-
-        if self.gamma_annealing and self.epoch_iter == self.epoch_length:
-            self.epoch_counter += 1  # increment the epoch
-            self.epoch_iter = 0  # reset the counter
-
     def _extra_state(self) -> dict[str, Any]:
         return {
             "dual_range": self.dual_range,
             "penalty_range": self.penalty_range,
-            # Without these, resuming a checkpoint would restart the gamma / K
-            # annealing schedules from epoch 0.
             "inner_iter": self.inner_iter,
-            "epoch_iter": self.epoch_iter,
-            "epoch_counter": self.epoch_counter,
         }
 
     def _load_extra_state(self, state: dict[str, Any]) -> None:
         self.dual_range = state["dual_range"]
         self.penalty_range = state["penalty_range"]
-        # .get() so that checkpoints written before the counters were persisted
+        # .get() so that checkpoints written before the counter was persisted
         # still load.
         self.inner_iter = state.get("inner_iter", self.inner_iter)
-        self.epoch_iter = state.get("epoch_iter", self.epoch_iter)
-        self.epoch_counter = state.get("epoch_counter", self.epoch_counter)
 
 
 penalty_barrier_funcs = {
@@ -490,9 +421,9 @@ PBM.__doc__ = r"""
 
     :param m: Number of constraints (determines the number of dual variables to create)
     :type m: int
-    :param kappa: Penalty multiplier :math:`\kappa` of the ``dimin`` and ``dimin_adapt`` penalty updates; ignored by ``const`` and ``alm``. For ``dimin_adapt``, values close to 1 correspond to a high "momentum".
+    :param kappa: Penalty multiplier :math:`\kappa` of the ``dimin`` and ``dimin_adapt`` penalty updates; ignored by ``const`` and ``alm``.
     :type kappa: float
-    :param gamma: Smoothing factor :math:`\gamma` of the dual update. Values close to 1 correspond to a high "momentum".
+    :param gamma: Smoothing factor :math:`\gamma` of the dual update. Values close to 1 make the duals change slowly.
     :type gamma: float
     :param penalty_update: Penalty update strategy; must be one of ``dimin``, ``dimin_adapt``, ``const``, ``alm``. Defaults to ``dimin_adapt``.
     :type penalty_update: str
@@ -508,12 +439,6 @@ PBM.__doc__ = r"""
     :type penalty_range: Tuple[float, float]
     :param primal_update_process_length: Number of primal steps per dual/penalty update. `1` (default) is the original algorithm.
     :type primal_update_process_length: int
-    :param gamma_annealing: Whether to anneal `gamma` towards 1 over epochs, as :math:`\gamma_k = 1 - 1 / (\sqrt{k} + 1/(1 - \gamma))` at epoch :math:`k`. Requires `epoch_length`.
-    :type gamma_annealing: bool
-    :param penalty_annealing: Whether to anneal the penalty multiplier towards 1 over epochs. Requires `epoch_length`.
-    :type penalty_annealing: bool
-    :param epoch_length: `len(train_loader)`; required when either annealing option is enabled.
-    :type epoch_length: int
     :param rho: Penalty multiplier for ``penalty_update='alm'`` (ignored otherwise; defaults to 2.0 with a warning), which sets :math:`p_{k+1} = \rho y_{k+1}`. Together with ``pbf='augmented_lagrangian'``, the surrogate term is the HPR term of :class:`~.alm.ALM` with ``penalty = 1 / rho``, and the dual update is ALM's with ``lr = (1 - gamma) / rho``. The methods still differ in that PBM's surrogate uses the pre-update :math:`y_k` (ALM: :math:`y_{k+1}`), the first step uses ``init_penalties`` rather than :math:`\rho y_0`, and the penalties are clamped to ``penalty_range``, which must be widened for :math:`p = \rho y` to hold.
     :type rho: float
     :param device: Device for the dual and penalty variables. Defaults to that of ``init_duals`` if it is a tensor, else torch's default.
