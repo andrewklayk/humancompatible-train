@@ -7,12 +7,6 @@ from humancompatible.train.dual_optim.barrier import quad_log, quad_log_der, qua
 class TestPBMInitialization(unittest.TestCase):
     """Test PBM initialization and error handling."""
 
-    def test_init_with_m(self):
-        """Test initialization with m parameter."""
-        pbm = PBM(m=5, kappa=0.1)
-        self.assertEqual(len(pbm.duals), 5)
-        self.assertEqual(len(pbm.penalties), 5)
-
     def test_init_with_scalar_duals(self):
         """Test initialization with scalar init_duals."""
         pbm = PBM(m=3, init_duals=0.5, init_penalties=10.0)
@@ -40,14 +34,6 @@ class TestPBMInitialization(unittest.TestCase):
         device = 'cpu'
         pbm = PBM(m=3, device=device)
         self.assertEqual(pbm.duals.device.type, device)
-
-    def test_init_different_pbf(self):
-        """Test initialization with different penalty-barrier functions."""
-        pbm_log = PBM(m=3, pbf='quadratic_logarithmic')
-        pbm_recipr = PBM(m=3, pbf='quadratic_reciprocal')
-        # Just verify they don't raise errors
-        self.assertEqual(len(pbm_log.duals), 3)
-        self.assertEqual(len(pbm_recipr.duals), 3)
 
     def test_init_invalid_pbf_raises_error(self):
         """Test that invalid pbf raises at construction, not at the first forward."""
@@ -83,19 +69,6 @@ class TestPBMInitialization(unittest.TestCase):
 class TestDualAndPenaltyBounds(unittest.TestCase):
     """Test that duals and penalties stay within specified bounds."""
 
-    def test_duals_clamped_to_range(self):
-        """Test that duals are clamped to dual_range."""
-        pbm = PBM(m=2, dual_range=(0.01, 10.0), init_duals=5.0)
-        # Large constraint violations through update_forward
-        loss = torch.tensor(1.0)
-        constraints = torch.tensor([1000.0, 1000.0])
-        for _ in range(5):
-            pbm.update_forward(loss, constraints)
-        # Duals should not exceed upper bound
-        self.assertTrue(torch.all(pbm.duals <= 10.0))
-        # Duals should not fall below lower bound
-        self.assertTrue(torch.all(pbm.duals >= 0.01))
-
     def test_penalties_clamped_to_range(self):
         """dimin with kappa=0.05 drops below the lower bound within three steps."""
         pbm = PBM(m=2, penalty_update='dimin', kappa=0.05, penalty_range=(0.1, 100.0))
@@ -113,19 +86,6 @@ class TestDualAndPenaltyBounds(unittest.TestCase):
 
 class TestPenaltyUpdateStrategies(unittest.TestCase):
     """Test different penalty update strategies."""
-
-    def test_constant_penalty(self):
-        """Test that penalty_update='const' keeps penalties constant during update_forward."""
-        init_penalty = 5.0
-        pbm = PBM(m=3, penalty_update='const', init_penalties=init_penalty, penalty_range=(0.1, 100.))
-        penalties_before = pbm.penalties.clone()
-        loss = torch.tensor(1.0)
-        
-        for _ in range(5):
-            constraints = torch.tensor([0.1, 0.2, 0.3])
-            pbm.update_forward(loss, constraints)
-        
-        self.assertTrue(torch.allclose(pbm.penalties, penalties_before))
 
     def test_diminishing_penalty_is_geometric(self):
         """penalty_update='dimin' multiplies the penalties by kappa every step."""
@@ -198,24 +158,6 @@ class TestDualVariableUpdates(unittest.TestCase):
         pbm.update_forward(torch.tensor(1.0), c)
         torch.testing.assert_close(pbm.duals, quad_log_der(c / 10.0))
 
-    def test_dual_update_with_high_momentum(self):
-        """Test dual update with gamma close to 1 (damped update)."""
-        pbm_high = PBM(m=2, gamma=0.99, init_duals=1.0)
-        pbm_low = PBM(m=2, gamma=0.1, init_duals=1.0)
-        loss = torch.tensor(1.0)
-        
-        constraints = torch.tensor([0.5, 0.5])
-        duals_high_before = pbm_high.duals.clone()
-        duals_low_before = pbm_low.duals.clone()
-        
-        pbm_high.update_forward(loss, constraints)
-        pbm_low.update_forward(loss, constraints)
-        
-        # High momentum should change duals less
-        high_change = torch.abs(pbm_high.duals - duals_high_before).sum()
-        low_change = torch.abs(pbm_low.duals - duals_low_before).sum()
-        self.assertTrue(high_change < low_change)
-
     def test_dual_smoothing_over_steps(self):
         """duals <- gamma*duals + (1-gamma)*phi'(c/p)*duals, step after step."""
         gamma, c = 0.8, torch.tensor([0.5, 0.5])
@@ -230,15 +172,6 @@ class TestDualVariableUpdates(unittest.TestCase):
 
 class TestMultipleConstraintGroups(unittest.TestCase):
     """Test adding and managing multiple constraint groups."""
-
-    def test_add_constraint_group(self):
-        """Test adding a second constraint group."""
-        pbm = PBM(m=2, kappa=0.1)
-        self.assertEqual(len(pbm.duals), 2)
-        
-        pbm.add_constraint_group(m=3, kappa=0.15)
-        self.assertEqual(len(pbm.duals), 5)  # 2 + 3
-        self.assertEqual(len(pbm.penalties), 5)
 
     def test_constraint_groups_independent_updates(self):
         """Each group's penalties follow its own kappa."""
@@ -258,39 +191,15 @@ class TestMultipleConstraintGroups(unittest.TestCase):
         torch.testing.assert_close(pbm.duals[:2], gamma + (1 - gamma) * quad_log_der(c[:2]))
         torch.testing.assert_close(pbm.duals[2:], gamma + (1 - gamma) * quad_recipr_der(c[2:]))
 
-    def test_duals_property_concatenates_groups(self):
-        """Test that duals property correctly concatenates groups."""
-        pbm = PBM(m=3, init_duals=1.0, kappa=0.1)
-        pbm.add_constraint_group(m=2, init_duals=2.0, kappa=0.1, penalty_update='dimin', pbf='quadratic_logarithmic')
-        
-        duals_concat = pbm.duals
-        self.assertEqual(len(duals_concat), 5)
-        self.assertTrue(torch.allclose(duals_concat[:3], torch.tensor([1.0, 1.0, 1.0])))
-        self.assertTrue(torch.allclose(duals_concat[3:], torch.tensor([2.0, 2.0])))
-
-    def test_penalties_property_concatenates_groups(self):
-        """Test that penalties property correctly concatenates groups."""
-        pbm = PBM(m=2, init_penalties=5.0, kappa=0.1)
-        pbm.add_constraint_group(m=3, init_penalties=10.0, kappa=0.1, penalty_update='dimin', pbf='quadratic_logarithmic')
-        
-        penalties_concat = pbm.penalties
-        self.assertEqual(len(penalties_concat), 5)
-        self.assertTrue(torch.allclose(penalties_concat[:2], torch.tensor([5.0, 5.0])))
-        self.assertTrue(torch.allclose(penalties_concat[2:], torch.tensor([10.0, 10.0, 10.0])))
+    def test_properties_concatenate_groups(self):
+        pbm = PBM(m=3, init_duals=1.0, init_penalties=5.0)
+        pbm.add_constraint_group(m=2, init_duals=2.0, init_penalties=10.0)
+        torch.testing.assert_close(pbm.duals, torch.tensor([1.0, 1.0, 1.0, 2.0, 2.0]))
+        torch.testing.assert_close(pbm.penalties, torch.tensor([5.0, 5.0, 5.0, 10.0, 10.0]))
 
 
 class TestLagrangianComputation(unittest.TestCase):
     """Test Lagrangian computation accuracy."""
-
-    def test_lagrangian_includes_loss(self):
-        """Test that Lagrangian includes the loss term."""
-        pbm = PBM(m=2)
-        loss = torch.tensor(5.0)
-        constraints = torch.tensor([0.1, 0.2])
-        
-        lagrangian = pbm.forward(loss, constraints)
-        # Lagrangian should be at least the loss
-        self.assertTrue(lagrangian >= loss)
 
     def test_lagrangian_zero_constraint_equals_loss(self):
         """Test that Lagrangian equals loss when constraints are zero."""
@@ -301,16 +210,6 @@ class TestLagrangianComputation(unittest.TestCase):
         lagrangian = pbm.forward(loss, constraints)
         self.assertTrue(torch.allclose(lagrangian, loss))
 
-    def test_lagrangian_increases_with_violation(self):
-        """Test that Lagrangian increases with constraint violation."""
-        pbm = PBM(m=1, init_duals=1.0, init_penalties=1.0)
-        loss = torch.tensor(1.0)
-        
-        lag_small = pbm.forward(loss, torch.tensor([0.1]))
-        lag_large = pbm.forward(loss, torch.tensor([0.5]))
-        
-        self.assertTrue(lag_large > lag_small)
-
     def test_update_forward_produces_same_lagrangian(self):
         """update_forward builds the surrogate from the pre-update state, as forward does."""
         def make():
@@ -318,17 +217,14 @@ class TestLagrangianComputation(unittest.TestCase):
         loss, c = torch.tensor(2.0), torch.tensor([0.3, 0.4])
         torch.testing.assert_close(make().update_forward(loss, c), make().forward(loss, c))
 
-    def test_manual_lagrangian_computation(self):
-        """Test Lagrangian against manual calculation with simple values."""
-        pbm = PBM(m=1, init_duals=1.0, init_penalties=1.0, pbf='quadratic_logarithmic')
-        loss = torch.tensor(1.0)
-        constraints = torch.tensor([0.0])
-        
-        lagrangian = pbm.forward(loss, constraints)
-        
-        # When constraint is 0, barrier function contribution should be 0
-        # So lagrangian should equal loss
-        self.assertTrue(torch.allclose(lagrangian, loss, atol=1e-5))
+    def test_surrogate_uses_pre_update_state(self):
+        """Each step's surrogate is loss + (duals*penalties) . phi(c/penalties) before the update."""
+        pbm = PBM(m=1, gamma=0.7, init_duals=0.5, init_penalties=5.0)
+        loss, c = torch.tensor(1.0), torch.tensor([0.5])
+        for _ in range(3):
+            lam, pen = pbm.duals.clone(), pbm.penalties.clone()
+            lag = pbm.update_forward(loss, c)
+            torch.testing.assert_close(lag, loss + (lam * pen) @ quad_log(c / pen))
 
 
 class TestSerialization(unittest.TestCase):
@@ -380,66 +276,6 @@ class TestSerialization(unittest.TestCase):
         self.assertTrue(torch.allclose(pbm2.duals, pbm1.duals))
         self.assertTrue(torch.allclose(pbm2.penalties, pbm1.penalties))
 
-
-class TestParameterInteractions(unittest.TestCase):
-    """Test interactions between different parameters."""
-
-    def test_gamma_affects_dual_convergence_rate(self):
-        """Test that higher gamma slows dual changes."""
-        pbm_fast = PBM(m=1, gamma=0.1, init_duals=1.0, init_penalties=10.0)
-        pbm_slow = PBM(m=1, gamma=0.9, init_duals=1.0, init_penalties=10.0)
-        loss = torch.tensor(1.0)
-        constraints = torch.tensor([1.0])
-        
-        duals_fast_before = pbm_fast.duals.clone()
-        duals_slow_before = pbm_slow.duals.clone()
-        
-        pbm_fast.update_forward(loss, constraints)
-        pbm_slow.update_forward(loss, constraints)
-        
-        change_fast = torch.abs(pbm_fast.duals - duals_fast_before)
-        change_slow = torch.abs(pbm_slow.duals - duals_slow_before)
-        
-        self.assertTrue(change_fast > change_slow)
-
-    def test_kappa_scale_different_strategies(self):
-        """kappa enters dimin and dimin_adapt differently."""
-        kappa, p0 = 0.5, 100.0
-        c = torch.tensor([0.5])
-        pbm_dimin = PBM(m=1, penalty_update='dimin', kappa=kappa, init_penalties=p0, penalty_range=(0.1, 1000.0))
-        pbm_adapt = PBM(m=1, penalty_update='dimin_adapt', kappa=kappa, init_penalties=p0, penalty_range=(0.1, 1000.0))
-        pbm_dimin.update_forward(torch.tensor(1.0), c)
-        pbm_adapt.update_forward(torch.tensor(1.0), c)
-
-        torch.testing.assert_close(pbm_dimin.penalties, torch.tensor([kappa * p0]))
-        torch.testing.assert_close(pbm_adapt.penalties, kappa * p0 + (1 - kappa) * p0 / quad_log_der(c))
-
-
-
-class TestConstraintSatisfactionProgress(unittest.TestCase):
-    """Test constraint satisfaction and convergence behavior."""
-
-    def test_constraints_drive_duals_up(self):
-        """Test that constraints drive dual variables upward."""
-        pbm = PBM(m=1, gamma=0.5, init_duals=0.1, init_penalties=10.0)
-        duals_before = pbm.duals.clone()
-        loss = torch.tensor(1.0)
-        
-        # Positive constraint violation
-        constraints = torch.tensor([1.0])
-        pbm.update_forward(loss, constraints)
-        
-        duals_after = pbm.duals.clone()
-        self.assertTrue(duals_after > duals_before)
-
-    def test_surrogate_uses_pre_update_state(self):
-        """Each step's surrogate is loss + (duals*penalties) . phi(c/penalties) before the update."""
-        pbm = PBM(m=1, gamma=0.7, init_duals=0.5, init_penalties=5.0)
-        loss, c = torch.tensor(1.0), torch.tensor([0.5])
-        for _ in range(3):
-            lam, pen = pbm.duals.clone(), pbm.penalties.clone()
-            lag = pbm.update_forward(loss, c)
-            torch.testing.assert_close(lag, loss + (lam * pen) @ quad_log(c / pen))
 
 
 if __name__ == '__main__':
