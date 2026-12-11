@@ -1,6 +1,6 @@
 """
 Unbiased randomized-multilevel-Monte-Carlo estimate of the SCP search
-direction (Facchinei & Kungurtsev, 2025, Eq. 23).
+direction (Facchinei & Kungurtsev, 2025).
 
 A single-sample SAA solve of the QP (3) is a *biased* estimate of the true
 direction d(x), because d(·) is a nonlinear function of the sampled data. The
@@ -22,8 +22,8 @@ Two details are essential for correctness:
   includes the level-0 increment (m0 → 2·m0 samples) that an off-by-one would drop.
 * **Antithetic coupling.** The coarse solves use the even/odd halves of the
   *same* fine batch (not independent draws), so Var(Δ_N) decays geometrically
-  and outpaces the 1/p(N) blow-up, giving the finite variance required by
-  Assumption 2.2.
+  and outpaces the 1/p(N) blow-up, giving the finite variance that the
+  convergence analysis requires.
 """
 
 import faulthandler
@@ -49,8 +49,8 @@ def direction(
 
     """Compute one search-direction estimate d̃(x).
 
-    With ``cfg.monte_carlo_sampling`` this is the unbiased MLMC estimate of
-    Eq. 23 (four subproblem solves on batches from ``sampler``, evaluated with
+    With ``cfg.monte_carlo_sampling`` this is the unbiased MLMC estimate
+    (four subproblem solves on batches from ``sampler``, evaluated with
     ``objective_fn`` / ``constraint_fns``); passing ``objective`` /
     ``constraints`` tensors then raises ``ValueError``. Otherwise it is a
     single, biased SAA solve: on ``objective`` / ``constraints`` if both

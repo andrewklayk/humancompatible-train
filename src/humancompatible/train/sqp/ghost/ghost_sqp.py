@@ -5,7 +5,7 @@ Solves the expectation-constrained nonconvex problem
 
     min_x  F(x) = E[f(x, ξ)]   s.t.   G(x) = E[g(x, ζ)] ≤ 0   (m constraints)
 
-with the diminishing-step scheme of Section 2: at major iteration k it estimates
+with a diminishing-step scheme: at major iteration k it estimates
 the SCP search direction d̃(x_k) and takes the step
 
     x_{k+1} = x_k + γ_k d̃(x_k),       γ_k = γ0 / k^p.
@@ -16,9 +16,9 @@ parameter is tuned and no line search is performed.
 The method of the paper corresponds to
 ``GhostConfig(monte_carlo_sampling=True, solve_relaxed=False)``: the direction is
 an unbiased MLMC estimate, the subproblem keeps the trust region, and under MFCQ
-and the paper's assumptions every limit point is a KKT point (Theorem 2.1). The
+and the paper's assumptions every limit point is a KKT point. The
 defaults are a faster variant that estimates the direction from a single batch
-and drops the trust region; Theorem 2.1 does not cover it.
+and drops the trust region; the convergence result does not cover it.
 """
 
 from dataclasses import dataclass

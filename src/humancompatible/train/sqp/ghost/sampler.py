@@ -1,7 +1,7 @@
 """
 Minibatch samplers for the Ghost-penalty SQP method.
 
-The MLMC step estimator (Eq. 23) is unbiased **only** if every call to
+The MLMC step estimator is unbiased **only** if every call to
 ``draw`` returns *fresh, independent* samples, and finite-variance **only** if
 the two coarse solves use the even / odd index halves of the fine batch
 returned by ``split_even_odd`` (antithetic coupling). Both contracts are
@@ -29,7 +29,7 @@ class Sampler:
 
         Returns ``(even_batch, odd_batch)``. For a fine batch of size m0·2^{N+1}
         (m0 = ``base_batch``) each half has size m0·2^N (the antithetic coarse
-        samples of Eq. 23).
+        samples of the MLMC estimator).
         """
         raise NotImplementedError
 

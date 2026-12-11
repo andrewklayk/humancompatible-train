@@ -2,7 +2,7 @@
 Sample-average-approximation (SAA) oracle for the Ghost-penalty SQP method.
 
 Given a minibatch, returns the sample-average-approximation of the quantities
-that define subproblem (22) in Facchinei & Kungurtsev (2025):
+that define the search-direction subproblem of Facchinei & Kungurtsev (2025):
 
     grad_f = (1/J) Σ_j ∇f(x, ξ_j)        objective gradient
     cval   = (1/J) Σ_j c_i(x, ζ_j)       constraint values        (i = 1..m)
