@@ -536,6 +536,16 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                     sparse_layer.clamp_parameters()
                 completed_steps += 1  # one update per micro-batch (no accumulation)
 
+                # short runs are a speed check (sqp is too slow for the full run); step 1 is warm-up, untimed
+                if params['max_steps'] <= 10:
+                    torch.cuda.synchronize()
+                    if step == 1:
+                        t0 = time.perf_counter()
+                    elif step == params['max_steps']:
+                        step_time = (time.perf_counter() - t0) / (step - 1)
+                        print("Token throughput [1k tokens/s]: ", input_ids.numel() / step_time / 1e3)
+                        print("Time per step [s]: ", step_time)
+
             # update loop for constrained case
             elif method == "spbm" or method == "alm" or method == "nupi" or method == "iALM":
 
