@@ -528,6 +528,17 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                 # compute the constraints
                 constraints = compute_constraints(sparse_layers_dict, per_layer=params['per_layer']) - params['target_density']
 
+                # objective vs constraint pull on the gates, both before γ_k: ||∇f_g||/τ_g vs λ·C₊/||∇C_g||
+                # shortcut: uses max_i C_i, exact only for per_layer=False
+                if step % 100 == 0:
+                    gates = [p for n, p in model.named_parameters() if "log_alpha" in n]
+                    c = constraints.max()
+                    g_f = torch.cat([g.flatten() for g in torch.autograd.grad(loss, gates, retain_graph=True)])
+                    g_c = torch.cat([g.flatten() for g in torch.autograd.grad(c, gates, retain_graph=True)])
+                    tau_g = params['sqp']['tau_gates'] or params['sqp']['tau']
+                    tqdm.write(f"gates | obj step {g_f.norm().item() / tau_g:.3e}"
+                               f" | constraint step {params['sqp']['lambda_'] * c.clamp(min=0).item() / g_c.norm().item():.3e}")
+
                 # step the optimizer
                 primal_optimizer.step(loss=loss, constraints=constraints)
 

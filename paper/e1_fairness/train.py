@@ -57,7 +57,7 @@ def main(cfg: DictConfig):
     )
 
     # dual optimizer
-    dual_opt = instantiate(cfg.method.dual, m = g_tr.shape[1])
+    dual_opt = None if cfg.method.dual is None else instantiate(cfg.method.dual, m=g_tr.shape[1])
 
     #### run ####
     history_df = train(
@@ -127,7 +127,7 @@ def train(model, constraint_fn, loader: torch.utils.data.DataLoader, datasets, p
             constraint = constraint_fn(preds, groups)
             
             loss = bce(preds, labels, weight=None if w is None else w[groups.argmax(1)].unsqueeze(1))
-            lagr = dual.update_forward(loss, constraint)
+            lagr = loss if dual is None else dual.update_forward(loss, constraint)
             
             lagr.backward()
             primal.step()
