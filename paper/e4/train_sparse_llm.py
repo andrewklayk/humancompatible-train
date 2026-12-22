@@ -94,7 +94,7 @@ def tokenize_curry_lamma(tokenizer, context_length):
 
 
 def get_load_tokenized_data(context_length = 128, 
-                                    tokenizer=AutoTokenizer.from_pretrained("huggingface-course/code-search-net-tokenizer"),
+                                    tokenizer=None,
                                     save_dir="data/codeparrot_tokenized_ctx128", lamma=True):
 
     # create data directory
@@ -572,7 +572,7 @@ def inner_train_loop(model, train_dataloader, eval_dataloader,
                     constraints = compute_constraints(sparse_layers_dict, per_layer=params['per_layer']) - params['target_density']
 
                     # compute the lagrangian 
-                    lagrangian = dual_optimizer.forward_update(loss / gradient_accumulation_steps, constraints )
+                    lagrangian = dual_optimizer.update_forward(loss / gradient_accumulation_steps, constraints )
 
                     # accumulate gradients
                     lagrangian.backward()

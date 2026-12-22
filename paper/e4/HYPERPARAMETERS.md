@@ -14,6 +14,8 @@ pip install .                    # humancompatible-train, with torch, numpy, sci
 pip install transformers "datasets<4.5" "accelerate>=0.26.0" pandas matplotlib
 ```
 
+The paper's runs used the cluster modules loaded in `train_sparse_llm.sh`: Python 3.13.5, PyTorch 2.11.0 (CUDA 12.9.1), Transformers 4.57.1 and tokenizers 0.22.1.
+
 `meta-llama/Llama-3.2-1B` is a gated model on Hugging Face. Request access to it, then log in with `huggingface-cli login`.
 
 On the first run, the script downloads the CodeParrot dataset (`huggingface-course/codeparrot-ds-train` / `-valid`), tokenizes it and saves it to `data/codeparrot_tokenized_lamma32_1B_1024/`. Later runs load it from there. Run a single configuration before launching the full grid, so that parallel jobs do not all tokenize at once.
@@ -29,7 +31,11 @@ On the first run, the script downloads the CodeParrot dataset (`huggingface-cour
 | `max_steps` (micro-batches) | 40050 (≈ 0.66B tokens, 1 epoch cap) |
 | `eval_steps` (optimizer updates) | 800 |
 | Primal optimizer | AdamW, weights: `primal_lr` = 5e-5, weight decay 0.01; gates: `primal_lr_gates`, weight decay 0 |
-| Sparsified layers | `mlp.down_proj`, `self_attn.o_proj` (L0 gates, `init_mean` = 4.5) |
+| Learning-rate schedule | linear warmup over the first 1000 optimizer updates, then linear decay that would reach 0 at the end of one full epoch (training stops at `max_steps`, before that); applies to the weights and the gates |
+| Gradient clipping | gradient norm ≤ 1.0: all parameters for the unconstrained run; network weights only, not the gates, for the constrained methods |
+| Precision | bf16 autocast for the forward pass and loss |
+| Sparsified layers | `mlp.down_proj`, `self_attn.o_proj` |
+| L0 gates | structured: one gate per input feature of each sparsified layer; `init_mean` = 4.5 (initial gate log α ≈ 4.5), log α clamped to [log 0.01, log 100] after every update |
 | `target_density` (constraint: expected density − 0.7 ≤ 0) | 0.7 |
 | `per_layer` | True: one constraint per sparsified layer |
 
@@ -83,7 +89,7 @@ Run from `paper/e4/`. One configuration:
 python train_sparse_llm.py --method alm --set alm.lr=0.1 --set primal_lr_gates=1.0 --set primal_lr=0.00005 --seed 0
 ```
 
-The grid on SLURM: uncomment the lines of `grid.txt` to run, then submit from a login node with `bash`, not `sbatch`. The script submits itself as a job array, with one task per grid line and seed:
+The grid on SLURM: `grid.txt` contains all 20 configurations. Submit from a login node with `bash`, not `sbatch`. The script submits itself as a job array, with one task per grid line and seed:
 
 ```bash
 SEEDS="0 1 2" bash train_sparse_llm.sh                  # grid.txt
