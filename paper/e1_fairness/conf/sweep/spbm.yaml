@@ -6,5 +6,6 @@ hydra:
   sweeper:
     params:
       method.primal_lr: choice(0.001, 0.005)
+      method.dual.gamma: choice(0.99, 0.9)
       method.dual.kappa: choice(0.5, 0.9)
       torch_seed: choice(0, 1, 2)

@@ -1,0 +1,3 @@
+name: adam
+primal_lr: 1.0e-3
+dual: null                 # unconstrained baseline: plain loss, constraint only logged

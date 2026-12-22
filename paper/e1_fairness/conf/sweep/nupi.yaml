@@ -8,4 +8,5 @@ hydra:
       method.primal_lr: choice(0.001, 0.005)
       method.dual.ki: choice(0.005, 0.01, 0.05)
       method.dual.kp: choice(1.)
+      method.dual.nu: choice(0., 0.9, 0.99)
       torch_seed: choice(0, 1, 2)
